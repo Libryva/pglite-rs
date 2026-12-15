@@ -50,6 +50,7 @@ mod socket;
 mod transaction;
 
 pub use db::{LocaleProvider, PGlite, PGliteOptions};
+pub use engine::EngineState;
 pub use error::Error;
 pub use live::LiveQuery;
 #[cfg(feature = "multiple-process")]

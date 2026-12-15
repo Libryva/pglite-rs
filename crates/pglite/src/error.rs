@@ -26,6 +26,16 @@ pub enum Error {
     Boot(String),
     #[error("invalid configuration: {0}")]
     InvalidConfig(String),
+    #[error("unsupported platform or target configuration: {0}")]
+    UnsupportedPlatform(String),
+    #[error("database ownership or lock error: {0}")]
+    DatabaseOwnership(String),
+    #[error("engine is poisoned and cannot safely continue: {0}")]
+    Poisoned(String),
+    #[error("operation cancelled: {0}")]
+    Cancelled(String),
+    #[error("shutdown failed: {0}")]
+    Shutdown(String),
     #[error(
         "unsupported database cluster version `{found}` at `{}` (expected PostgreSQL `{expected}`); export and migrate the cluster before opening",
         path.display()

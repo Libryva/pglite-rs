@@ -1,9 +1,10 @@
 use std::cell::RefCell;
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 
 use futures::channel::oneshot;
@@ -11,9 +12,77 @@ use futures::channel::oneshot;
 use crate::db::{LocaleProvider, PGliteOptions};
 use crate::error::Error;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EngineState {
+    Uninitialized = 0,
+    Initializing = 1,
+    Ready = 2,
+    Closing = 3,
+    Closed = 4,
+    Poisoned = 5,
+}
+
+impl EngineState {
+    pub(crate) fn from_u8(val: u8) -> Self {
+        match val {
+            0 => EngineState::Uninitialized,
+            1 => EngineState::Initializing,
+            2 => EngineState::Ready,
+            3 => EngineState::Closing,
+            4 => EngineState::Closed,
+            _ => EngineState::Poisoned,
+        }
+    }
+}
+
+pub(crate) struct EngineLifecycle {
+    state: AtomicU8,
+    poison_reason: Mutex<Option<String>>,
+}
+
+impl EngineLifecycle {
+    pub(crate) fn new(initial: EngineState) -> Self {
+        Self {
+            state: AtomicU8::new(initial as u8),
+            poison_reason: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn state(&self) -> EngineState {
+        EngineState::from_u8(self.state.load(Ordering::SeqCst))
+    }
+
+    pub(crate) fn set_state(&self, next: EngineState) {
+        self.state.store(next as u8, Ordering::SeqCst);
+    }
+
+    pub(crate) fn mark_poisoned(&self, reason: impl Into<String>) {
+        let msg = reason.into();
+        let mut slot = self.poison_reason.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(msg);
+        }
+        self.state
+            .store(EngineState::Poisoned as u8, Ordering::SeqCst);
+    }
+
+    pub(crate) fn poison_reason(&self) -> Option<String> {
+        self.poison_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
 thread_local! {
     static IO: RefCell<EngineIo> = const {
-        RefCell::new(EngineIo { input: Vec::new(), input_off: 0, output: Vec::new() })
+        RefCell::new(EngineIo {
+            input: Vec::new(),
+            input_off: 0,
+            output: Vec::new(),
+            poisoned: None,
+        })
     };
 }
 
@@ -21,30 +90,144 @@ struct EngineIo {
     input: Vec<u8>,
     input_off: usize,
     output: Vec<u8>,
+    poisoned: Option<&'static str>,
+}
+
+fn take_io_poison() -> Option<&'static str> {
+    IO.with(|io| io.borrow_mut().poisoned.take())
+}
+
+fn set_io_poison(msg: &'static str) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        IO.with(|io| {
+            if let Ok(mut io) = io.try_borrow_mut() {
+                if io.poisoned.is_none() {
+                    io.poisoned = Some(msg);
+                }
+            }
+        });
+    }));
+}
+
+unsafe extern "C" fn dead_read_cb(_buffer: *mut c_void, _max_length: usize) -> isize {
+    -1
+}
+
+unsafe extern "C" fn dead_write_cb(_buffer: *mut c_void, _length: usize) -> isize {
+    -1
 }
 
 unsafe extern "C" fn read_cb(buffer: *mut c_void, max_length: usize) -> isize {
-    IO.with(|io| {
-        let io = &mut *io.borrow_mut();
-        let n = (io.input.len() - io.input_off).min(max_length);
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                io.input.as_ptr().add(io.input_off),
-                buffer as *mut u8,
-                n,
-            );
+    if max_length == 0 {
+        return 0;
+    }
+    if buffer.is_null() {
+        set_io_poison("null read buffer passed by native engine");
+        return -1;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        IO.with(|io| {
+            let mut io = io.borrow_mut();
+            if io.poisoned.is_some() {
+                return -1;
+            }
+            let avail = io.input.len().saturating_sub(io.input_off);
+            let n = avail.min(max_length).min(isize::MAX as usize);
+            if n > 0 {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        io.input.as_ptr().add(io.input_off),
+                        buffer as *mut u8,
+                        n,
+                    );
+                }
+                io.input_off += n;
+            }
+            n as isize
+        })
+    })) {
+        Ok(n) => n,
+        Err(_) => {
+            set_io_poison("panic trapped in FFI read callback");
+            -1
         }
-        io.input_off += n;
-        n as isize
-    })
+    }
 }
 
 unsafe extern "C" fn write_cb(buffer: *mut c_void, length: usize) -> isize {
-    IO.with(|io| {
-        let slice = unsafe { std::slice::from_raw_parts(buffer as *const u8, length) };
-        io.borrow_mut().output.extend_from_slice(slice);
-        length as isize
-    })
+    if length == 0 {
+        return 0;
+    }
+    if buffer.is_null() {
+        set_io_poison("null write buffer passed by native engine");
+        return -1;
+    }
+    if length > isize::MAX as usize {
+        set_io_poison("oversized write length passed by native engine");
+        return -1;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        IO.with(|io| {
+            let mut io = io.borrow_mut();
+            if io.poisoned.is_some() {
+                return -1;
+            }
+            let slice = unsafe { std::slice::from_raw_parts(buffer as *const u8, length) };
+            io.output.extend_from_slice(slice);
+            length as isize
+        })
+    })) {
+        Ok(n) => n,
+        Err(_) => {
+            set_io_poison("panic trapped in FFI write callback");
+            -1
+        }
+    }
+}
+
+const PG_ENV_KEYS: [&str; 6] = [
+    "PGUSER",
+    "PGDATABASE",
+    "TZ",
+    "PGTZ",
+    "PGCLIENTENCODING",
+    "LANG",
+];
+
+struct EnvBackup {
+    vars: Vec<(&'static str, Option<OsString>)>,
+    cwd: Option<PathBuf>,
+}
+
+impl EnvBackup {
+    fn capture() -> Self {
+        let vars = PG_ENV_KEYS
+            .iter()
+            .map(|&k| (k, std::env::var_os(k)))
+            .collect();
+        let cwd = std::env::current_dir().ok();
+        Self { vars, cwd }
+    }
+
+    fn restore(&mut self) {
+        for (k, prev) in self.vars.drain(..) {
+            match prev {
+                Some(v) => std::env::set_var(k, v),
+                None => std::env::remove_var(k),
+            }
+        }
+        if let Some(dir) = self.cwd.take() {
+            if std::env::set_current_dir(&dir).is_err() {
+                let _ = std::env::set_current_dir(std::env::temp_dir());
+            }
+        }
+    }
+}
+
+impl Drop for EnvBackup {
+    fn drop(&mut self) {
+        self.restore();
+    }
 }
 
 pub(crate) enum EngineCommand {
@@ -57,24 +240,34 @@ pub(crate) enum EngineCommand {
     },
 }
 
+pub(crate) struct BootFailure {
+    pub(crate) error: Error,
+    pub(crate) entered_native: bool,
+}
+
 pub(crate) struct Engine {
     data_dir: PathBuf,
     runtime_dir: PathBuf,
     options: PGliteOptions,
+    lifecycle: Arc<EngineLifecycle>,
     boot_strings: Vec<CString>,
     boot_argv: Vec<*mut c_char>,
-    saved_cwd: Option<PathBuf>,
+    env_backup: EnvBackup,
+    entered_native: bool,
+}
+
+pub(crate) struct SpawnedEngine {
+    pub(crate) cmd_tx: mpsc::Sender<EngineCommand>,
+    pub(crate) handle: JoinHandle<()>,
+    pub(crate) boot_rx: oneshot::Receiver<Result<(), BootFailure>>,
 }
 
 impl Engine {
     pub(crate) fn spawn(
         data_dir: PathBuf,
         options: PGliteOptions,
-    ) -> (
-        mpsc::Sender<EngineCommand>,
-        JoinHandle<()>,
-        oneshot::Receiver<Result<(), Error>>,
-    ) {
+        lifecycle: Arc<EngineLifecycle>,
+    ) -> Result<SpawnedEngine, Error> {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (boot_tx, boot_rx) = oneshot::channel();
         let handle = std::thread::Builder::new()
@@ -84,23 +277,39 @@ impl Engine {
                     data_dir,
                     runtime_dir: Self::runtime_dir(),
                     options,
+                    lifecycle: lifecycle.clone(),
                     boot_strings: Vec::new(),
                     boot_argv: Vec::new(),
-                    saved_cwd: std::env::current_dir().ok(),
+                    env_backup: EnvBackup::capture(),
+                    entered_native: false,
                 };
                 match engine.boot() {
                     Ok(()) => {
+                        lifecycle.set_state(EngineState::Ready);
                         let _ = boot_tx.send(Ok(()));
                     }
-                    Err(e) => {
-                        let _ = boot_tx.send(Err(e));
+                    Err(error) => {
+                        if engine.entered_native {
+                            lifecycle.mark_poisoned(error.to_string());
+                        } else {
+                            lifecycle.set_state(EngineState::Uninitialized);
+                        }
+                        engine.env_backup.restore();
+                        let _ = boot_tx.send(Err(BootFailure {
+                            error,
+                            entered_native: engine.entered_native,
+                        }));
                         return;
                     }
                 }
                 engine.run(cmd_rx);
             })
-            .expect("failed to spawn pglite engine thread");
-        (cmd_tx, handle, boot_rx)
+            .map_err(Error::Io)?;
+        Ok(SpawnedEngine {
+            cmd_tx,
+            handle,
+            boot_rx,
+        })
     }
 
     pub(crate) fn runtime_dir() -> PathBuf {
@@ -146,22 +355,31 @@ impl Engine {
         while let Ok(cmd) = cmd_rx.recv() {
             match cmd {
                 EngineCommand::Exec { wire, reply } => {
-                    let result = self.exec_protocol(&wire);
+                    let result = if self.lifecycle.state() == EngineState::Poisoned {
+                        Err(Error::Poisoned(
+                            self.lifecycle
+                                .poison_reason()
+                                .unwrap_or_else(|| "engine is poisoned".into()),
+                        ))
+                    } else {
+                        self.exec_protocol(&wire)
+                    };
                     let _ = reply.send(result);
                 }
                 EngineCommand::Close { reply } => {
-                    let _ = self.exec_protocol(&[b'X', 0, 0, 0, 4]);
+                    if self.lifecycle.state() != EngineState::Poisoned {
+                        self.lifecycle.set_state(EngineState::Closing);
+                        self.terminate_backend();
+                    }
                     unsafe {
                         pglite_sys::pgl_setPGliteActive(0);
                         pglite_sys::pgl_run_atexit_funcs();
+                        pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
                         pglite_sys::pgl_native_reset();
                     }
-                    let restored = self
-                        .saved_cwd
-                        .as_ref()
-                        .is_some_and(|d| std::env::set_current_dir(d).is_ok());
-                    if !restored {
-                        let _ = std::env::set_current_dir(std::env::temp_dir());
+                    self.env_backup.restore();
+                    if self.lifecycle.state() != EngineState::Poisoned {
+                        self.lifecycle.set_state(EngineState::Closed);
                     }
                     let _ = reply.send(());
                     return;
@@ -170,13 +388,48 @@ impl Engine {
         }
     }
 
-    fn exec_protocol(&mut self, wire: &[u8]) -> Result<Vec<u8>, Error> {
+    fn terminate_backend(&mut self) {
         IO.with(|io| {
-            let io = &mut *io.borrow_mut();
+            let mut io = io.borrow_mut();
+            io.input.clear();
+            io.input.extend_from_slice(&[b'X', 0, 0, 0, 4]);
+            io.input_off = 0;
+            io.output.clear();
+            io.poisoned = None;
+        });
+        unsafe {
+            for _ in 0..8 {
+                let drained = IO.with(|io| {
+                    let io = io.borrow();
+                    io.input_off >= io.input.len()
+                });
+                if drained && pglite_sys::pq_buffer_remaining_data() <= 0 {
+                    break;
+                }
+                let rc = pglite_sys::pgl_native_pump();
+                if rc == 0 || rc == -2 {
+                    break;
+                }
+                if rc == 100 {
+                    pglite_sys::PostgresMainLongJmp();
+                } else if rc >= 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn exec_protocol(&mut self, wire: &[u8]) -> Result<Vec<u8>, Error> {
+        if let Some(reason) = self.lifecycle.poison_reason() {
+            return Err(Error::Poisoned(reason));
+        }
+        IO.with(|io| {
+            let mut io = io.borrow_mut();
             io.input.clear();
             io.input.extend_from_slice(wire);
             io.input_off = 0;
             io.output.clear();
+            io.poisoned = None;
         });
 
         unsafe {
@@ -189,12 +442,30 @@ impl Engine {
                     break;
                 }
                 let rc = pglite_sys::pgl_native_pump();
+                if let Some(msg) = take_io_poison() {
+                    self.lifecycle.mark_poisoned(msg);
+                    pglite_sys::pgl_setPGliteActive(0);
+                    pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+                    return Err(Error::Poisoned(msg.into()));
+                }
                 if rc == 100 {
                     pglite_sys::PostgresMainLongJmp();
+                } else if rc != -1 {
+                    let msg = format!("PostgreSQL backend exited unexpectedly (code {rc})");
+                    self.lifecycle.mark_poisoned(msg.clone());
+                    pglite_sys::pgl_setPGliteActive(0);
+                    pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+                    return Err(Error::Poisoned(msg));
                 }
             }
             pglite_sys::PostgresSendReadyForQueryIfNecessary();
             pglite_sys::pgl_pq_flush();
+            if let Some(msg) = take_io_poison() {
+                self.lifecycle.mark_poisoned(msg);
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+                return Err(Error::Poisoned(msg.into()));
+            }
         }
 
         Ok(IO.with(|io| std::mem::take(&mut io.borrow_mut().output)))
@@ -203,13 +474,6 @@ impl Engine {
     fn boot(&mut self) -> Result<(), Error> {
         self.extract_runtime()?;
         self.run_initdb()?;
-
-        std::env::set_var("PGUSER", &self.options.username);
-        std::env::set_var("PGDATABASE", &self.options.database);
-        std::env::set_var("TZ", "UTC");
-        std::env::set_var("PGTZ", "UTC");
-        std::env::set_var("PGCLIENTENCODING", "UTF8");
-        std::env::set_var("LANG", "C");
 
         let compat_runtime = pg_compatible_path(&self.runtime_dir)?;
         let postgres_bin =
@@ -266,9 +530,21 @@ impl Engine {
         let bin = &self.boot_strings[0];
         let args = &self.boot_strings[2..];
 
+        std::env::set_var("PGUSER", &self.options.username);
+        std::env::set_var("PGDATABASE", &self.options.database);
+        std::env::set_var("TZ", "UTC");
+        std::env::set_var("PGTZ", "UTC");
+        std::env::set_var("PGCLIENTENCODING", "UTF8");
+        std::env::set_var("LANG", "C");
+
+        self.entered_native = true;
+
         let rc = unsafe {
             pglite_sys::pgl_native_setup();
-            pglite_sys::pgl_freopen(devnull.as_ptr(), rmode.as_ptr(), 0);
+            let fp = pglite_sys::pgl_freopen(devnull.as_ptr(), rmode.as_ptr(), 0);
+            if fp.is_null() {
+                return Err(Error::Boot("freopen of null device failed".into()));
+            }
             pglite_sys::pgl_set_rw_cbs(read_cb, write_cb);
             pglite_sys::pgl_setPGliteActive(1);
 
@@ -285,6 +561,10 @@ impl Engine {
             )
         };
         if rc != 99 {
+            unsafe {
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+            }
             return Err(Error::Boot(format!(
                 "backend main returned {rc}, expected 99"
             )));
@@ -293,21 +573,40 @@ impl Engine {
         unsafe { pglite_sys::pgl_startPGlite() };
 
         IO.with(|io| {
-            let io = &mut *io.borrow_mut();
+            let mut io = io.borrow_mut();
             io.input.clear();
             io.input.extend_from_slice(&self.startup_packet());
             io.input_off = 0;
             io.output.clear();
+            io.poisoned = None;
         });
         let rc = unsafe {
             pglite_sys::pgl_process_startup_packet(pglite_sys::pgl_getMyProcPort(), true, true)
         };
         if rc != 0 {
+            unsafe {
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+            }
             return Err(Error::Boot(format!("startup packet rejected: {rc}")));
+        }
+        if let Some(msg) = take_io_poison() {
+            unsafe {
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+            }
+            return Err(Error::Poisoned(msg.into()));
         }
         unsafe {
             pglite_sys::pgl_sendConnData();
             pglite_sys::pgl_pq_flush();
+        }
+        if let Some(msg) = take_io_poison() {
+            unsafe {
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+            }
+            return Err(Error::Poisoned(msg.into()));
         }
         IO.with(|io| io.borrow_mut().output.clear());
         Ok(())
@@ -591,13 +890,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ffi_callbacks_trap_null_and_zero_lengths() {
+        IO.with(|io| {
+            let mut io = io.borrow_mut();
+            io.input = b"hello".to_vec();
+            io.input_off = 0;
+            io.output.clear();
+            io.poisoned = None;
+        });
+
+        unsafe {
+            assert_eq!(read_cb(std::ptr::null_mut(), 0), 0);
+            assert_eq!(write_cb(std::ptr::null_mut(), 0), 0);
+            assert!(take_io_poison().is_none());
+
+            assert_eq!(read_cb(std::ptr::null_mut(), 16), -1);
+            assert_eq!(
+                take_io_poison(),
+                Some("null read buffer passed by native engine")
+            );
+
+            IO.with(|io| io.borrow_mut().poisoned = None);
+            assert_eq!(write_cb(std::ptr::null_mut(), 16), -1);
+            assert_eq!(
+                take_io_poison(),
+                Some("null write buffer passed by native engine")
+            );
+
+            IO.with(|io| io.borrow_mut().poisoned = None);
+            assert_eq!(dead_read_cb(std::ptr::null_mut(), 8), -1);
+            assert_eq!(dead_write_cb(std::ptr::null_mut(), 8), -1);
+        }
+    }
+
+    #[test]
     fn engine_round_trip_off_thread() {
         let data_dir =
             std::env::temp_dir().join(format!("pglite-engine-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data_dir);
 
-        let (cmd_tx, handle, boot_rx) = Engine::spawn(data_dir.clone(), PGliteOptions::default());
-        futures::executor::block_on(boot_rx).unwrap().unwrap();
+        let lifecycle = Arc::new(EngineLifecycle::new(EngineState::Initializing));
+        let spawned = Engine::spawn(
+            data_dir.clone(),
+            PGliteOptions::default(),
+            lifecycle.clone(),
+        )
+        .unwrap();
+        let (cmd_tx, handle, boot_rx) = (spawned.cmd_tx, spawned.handle, spawned.boot_rx);
+        futures::executor::block_on(boot_rx)
+            .unwrap()
+            .map_err(|f| f.error)
+            .unwrap();
+        assert_eq!(lifecycle.state(), EngineState::Ready);
 
         let mut wire = vec![b'Q'];
         let sql = b"SELECT 1;\0";
@@ -633,6 +977,7 @@ mod tests {
             .unwrap();
         futures::executor::block_on(close_rx).unwrap();
         handle.join().unwrap();
+        assert_eq!(lifecycle.state(), EngineState::Closed);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

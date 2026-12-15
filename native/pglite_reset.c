@@ -30,8 +30,17 @@ pgl_native_setup(void)
 #ifndef _WIN32
 	if (postmaster_alive_fds[0] == -1)
 	{
-		pipe(postmaster_alive_fds);
-		fcntl(postmaster_alive_fds[0], F_SETFL, O_NONBLOCK);
+		if (pipe(postmaster_alive_fds) == 0)
+		{
+			int flags = fcntl(postmaster_alive_fds[0], F_GETFL, 0);
+			if (flags >= 0)
+				(void) fcntl(postmaster_alive_fds[0], F_SETFL, flags | O_NONBLOCK);
+		}
+		else
+		{
+			postmaster_alive_fds[0] = -1;
+			postmaster_alive_fds[1] = -1;
+		}
 	}
 #endif
 }
@@ -39,6 +48,19 @@ pgl_native_setup(void)
 void
 pgl_native_reset(void)
 {
+#ifndef _WIN32
+	if (postmaster_alive_fds[0] >= 0)
+	{
+		close(postmaster_alive_fds[0]);
+		postmaster_alive_fds[0] = -1;
+	}
+	if (postmaster_alive_fds[1] >= 0)
+	{
+		close(postmaster_alive_fds[1]);
+		postmaster_alive_fds[1] = -1;
+	}
+#endif
+	pgl_tramp_top = -1;
 	IsUnderPostmaster = false;
 	IsPostmasterEnvironment = false;
 	whereToSendOutput = 1;
@@ -54,6 +76,8 @@ pgl_native_pump(void)
 {
 	int			jumped;
 
+	if (pgl_tramp_top + 1 >= PGL_TRAMP_MAX)
+		return -2;
 	pgl_tramp_top++;
 	jumped = sigsetjmp(pgl_tramp[pgl_tramp_top], 1);
 	if (jumped != 0)
