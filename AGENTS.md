@@ -11,7 +11,11 @@ This is the authoritative instruction file for this repository
   crates.io packages at an exact pinned version, never a git or path
   dependency on this repo.
 - `release` is the production and default branch: what the default
-  branch points at is the production-ready line. `main` is development.
+  branch points at is the production-ready line.
+- **All branches are created from `release` only** (owner direction,
+  2026-12-15): every new feature, fix, or hotfix branch starts from the
+  current `release` HEAD and merges back into `release`. Never create a
+  branch from `main` — it is not a branching base.
 - Package names: `super-pglite-rs`, `super-pglite-rs-sys`, and
   `super-pglite-rs-lib-<target>` for each target. Directory names under
   `crates/` (`pglite/`, `pglite-sys/`, `lib-<target>/`) are historical
