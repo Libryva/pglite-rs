@@ -161,6 +161,16 @@ impl Server {
         Ok(server)
     }
 
+    pub(crate) fn is_closed(&self) -> bool {
+        self.child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_wait()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub(crate) fn shutdown(&self) {
         unsafe { libc::kill(self.pid, libc::SIGINT) };
         let deadline = Instant::now() + Duration::from_secs(10);

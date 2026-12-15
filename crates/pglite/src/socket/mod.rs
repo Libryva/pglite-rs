@@ -166,7 +166,10 @@ fn serve_client(
         let mut len_buf = [0u8; 4];
         stream.read_exact(&mut len_buf).map_err(Error::Io)?;
         let len = u32::from_be_bytes(len_buf) as usize;
-        let mut frame = vec![0u8; len.saturating_sub(4)];
+        if !(4..=64 * 1024 * 1024).contains(&len) {
+            return Err(Error::Protocol(format!("invalid message length {len}")));
+        }
+        let mut frame = vec![0u8; len - 4];
         stream.read_exact(&mut frame).map_err(Error::Io)?;
         pending.push(tag[0]);
         pending.extend_from_slice(&len_buf);
@@ -193,7 +196,11 @@ fn filter_response(response: &[u8]) -> Vec<u8> {
     let mut last_kept = 0u8;
     while offset + 5 <= response.len() {
         let tag = response[offset];
-        let len = u32::from_be_bytes(response[offset + 1..offset + 5].try_into().unwrap()) as usize;
+        let Some(len_bytes) = response.get(offset + 1..offset + 5) else {
+            break;
+        };
+        let len =
+            u32::from_be_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
         let end = (offset + 1 + len.max(4)).min(response.len());
         if !(tag == b'A' || (tag == b'Z' && last_kept == b'Z')) {
             out.extend_from_slice(&response[offset..end]);
@@ -214,7 +221,7 @@ fn read_startup(stream: &mut UnixStream) -> Result<(), Error> {
         }
         let mut body = vec![0u8; len - 4];
         stream.read_exact(&mut body).map_err(Error::Io)?;
-        let code = u32::from_be_bytes(body[0..4].try_into().unwrap());
+        let code = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
         match code {
             80877103 | 80877104 => stream.write_all(b"N").map_err(Error::Io)?,
             196608 => return Ok(()),

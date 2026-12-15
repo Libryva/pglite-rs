@@ -33,7 +33,7 @@ impl PGlite {
             "{:x}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_nanos()
         );
         let view_name = format!("live_query_{id}_view");
@@ -60,7 +60,10 @@ impl PGlite {
         }
         for (schema_oid, table_oid, schema_name, table_name) in &watched {
             let fresh = {
-                let mut triggers = self.live_triggers().lock().unwrap();
+                let mut triggers = self
+                    .live_triggers()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let count = triggers.entry((*schema_oid, *table_oid)).or_insert(0);
                 *count += 1;
                 *count == 1
@@ -160,7 +163,11 @@ impl LiveQuery {
 
         for (schema_oid, table_oid, schema_name, table_name) in &self.watched {
             let teardown = {
-                let mut triggers = self.db.live_triggers().lock().unwrap();
+                let mut triggers = self
+                    .db
+                    .live_triggers()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 match triggers.get_mut(&(*schema_oid, *table_oid)) {
                     Some(count) if *count > 1 => {
                         *count -= 1;

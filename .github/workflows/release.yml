@@ -73,7 +73,8 @@ jobs:
         shell: msys2 {0}
         run: |
           if [ -x /c/mingw64/bin/gcc.exe ]; then
-            export PATH="/c/mingw64/bin:/usr/bin:/bin:$PATH"
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
           fi
           gcc --version
           if [ ! -f /tmp/win-zlib/lib/libz.a ]; then
@@ -103,7 +104,8 @@ jobs:
         shell: msys2 {0}
         run: |
           if [ -x /c/mingw64/bin/gcc.exe ]; then
-            export PATH="/c/mingw64/bin:/usr/bin:/bin:$PATH"
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
           fi
           ./native/relocate-runtime.sh native/out
 
@@ -149,7 +151,8 @@ jobs:
         shell: msys2 {0}
         run: |
           if [ -x /c/mingw64/bin/gcc.exe ]; then
-            export PATH="/c/mingw64/bin:/usr/bin:/bin:$PATH"
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
           fi
           mkdir -p stage
           zstd -19 -q -o stage/libpglite.a.zst native/out/libpglite.a
