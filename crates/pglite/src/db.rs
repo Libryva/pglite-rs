@@ -517,7 +517,7 @@ impl PGlite {
         self.exec_unlocked("CHECKPOINT").await?;
         let file = std::fs::File::create(dest.as_ref())?;
         let mut builder = tar::Builder::new(file);
-        builder.append_dir_all(".", self.data_dir.as_ref())?;
+        append_data_dir_entries(&mut builder, self.data_dir.as_ref(), self.data_dir.as_ref())?;
         builder.finish()?;
         Ok(())
     }
@@ -936,4 +936,35 @@ impl PGlite {
         }
         Ok((param_types, columns))
     }
+}
+
+fn append_data_dir_entries(
+    builder: &mut tar::Builder<std::fs::File>,
+    root: &Path,
+    current: &Path,
+) -> Result<(), Error> {
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if current == root
+            && matches!(
+                name.to_str(),
+                Some(".pglite.lock" | "postmaster.pid" | "postmaster.opts")
+            )
+        {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| Error::Boot(e.to_string()))?;
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            builder.append_dir(rel, &path)?;
+            append_data_dir_entries(builder, root, &path)?;
+        } else if ft.is_file() {
+            builder.append_path_with_name(&path, rel)?;
+        }
+    }
+    Ok(())
 }
