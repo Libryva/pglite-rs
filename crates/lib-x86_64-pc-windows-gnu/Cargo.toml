@@ -8,4 +8,4 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-include = ["build.rs", "src", "lib", "LICENSE"]
+include = ["build.rs", "src", "lib", "LICENSE", "THIRD-PARTY-NOTICES.md"]

@@ -8,6 +8,8 @@
 //! raw engine entry points.
 
 use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
+#[allow(unused_imports)]
+use libz_sys as _;
 
 #[repr(C)]
 pub struct Port {

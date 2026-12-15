@@ -49,9 +49,9 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: MINGW64
           path-type: inherit
-          pacboy: toolchain:p zlib:p clang:p libunwind:p
+          pacboy: toolchain:p zlib:p
           install: bison flex make perl git diffutils zstd
 
       - name: Cache engine build
@@ -91,12 +91,11 @@ jobs:
 
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
+        shell: powershell
         timeout-minutes: 20
         run: |
-          rustup target add x86_64-pc-windows-gnullvm
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=clang
-          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnullvm
+          rustup target add x86_64-pc-windows-gnu
+          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnu
 
       - name: Stage + verify lib-crate payload (Unix)
         if: runner.os != 'Windows'
@@ -113,7 +112,7 @@ jobs:
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
           PGLITE_LIB_DIR="$libdir" cargo build -p super-pglite-rs --tests
 
-      - name: Stage lib-crate payload (Windows)
+      - name: Stage + verify lib-crate payload (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
@@ -121,6 +120,10 @@ jobs:
           zstd -19 -q -o stage/libpglite.a.zst native/out/libpglite.a
           zstd -19 -q -o stage/pglite-runtime.tar.zst native/out/pglite-runtime.tar
           ls -l stage/
+          libdir="$(cygpath -m "$RUNNER_TEMP")/pglite-zst"
+          mkdir -p "$libdir"
+          cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
+          PGLITE_LIB_DIR="$libdir" cargo build -p super-pglite-rs --target x86_64-pc-windows-gnu --tests
 
       - uses: actions/upload-artifact@v4
         with:

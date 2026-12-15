@@ -76,13 +76,59 @@ fn simple_query(sql: &str) -> Vec<u8> {
     msg
 }
 
+fn resolve_runtime_prefix() -> (PathBuf, Option<PathBuf>) {
+    if let Ok(prefix) = env::var("PGLITE_TEST_PREFIX") {
+        return (PathBuf::from(prefix), None);
+    }
+    let local_install = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install");
+    let initdb_name = format!("initdb{}", env::consts::EXE_SUFFIX);
+    if local_install.join("bin").join(&initdb_name).is_file() {
+        return (local_install, None);
+    }
+
+    // Fallback: unpack `pglite-runtime.tar[.zst]` from build output (`PGLITE_RUNTIME_TAR`),
+    // `PGLITE_LIB_DIR`, or `native/out` so the sys-level test runs standalone without requiring a prior full install tree.
+    let temp_root = env::temp_dir().join(format!("pglite-sys-runtime-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    std::fs::create_dir_all(&temp_root).expect("create sys test runtime dir");
+
+    let tar_to_unpack: Box<dyn std::io::Read> = if let Some(built_tar) =
+        option_env!("PGLITE_RUNTIME_TAR")
+            .filter(|s| !s.is_empty())
+            .map(std::path::Path::new)
+            .filter(|p| p.is_file())
+    {
+        Box::new(std::fs::File::open(built_tar).expect("open PGLITE_RUNTIME_TAR"))
+    } else {
+        let lib_dir = env::var("PGLITE_LIB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out"));
+        let runtime_tar = lib_dir.join("pglite-runtime.tar");
+        let runtime_zst = lib_dir.join("pglite-runtime.tar.zst");
+
+        if runtime_tar.is_file() {
+            Box::new(std::fs::File::open(&runtime_tar).expect("open pglite-runtime.tar"))
+        } else if runtime_zst.is_file() {
+            let f = std::fs::File::open(&runtime_zst).expect("open pglite-runtime.tar.zst");
+            Box::new(ruzstd::decoding::StreamingDecoder::new(f).expect("init zstd decoder"))
+        } else {
+            panic!(
+                "cannot find runtime prefix in PGLITE_TEST_PREFIX, native/out/install, PGLITE_RUNTIME_TAR, or {}",
+                lib_dir.display()
+            );
+        }
+    };
+
+    let mut archive = tar::Archive::new(tar_to_unpack);
+    archive
+        .unpack(&temp_root)
+        .expect("failed to extract pglite-runtime.tar");
+    (temp_root.clone(), Some(temp_root))
+}
+
 #[test]
 fn boot_and_select_one() {
-    let prefix = env::var("PGLITE_TEST_PREFIX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install")
-        });
+    let (prefix, temp_runtime) = resolve_runtime_prefix();
     let pgdata = env::temp_dir().join(format!("pglite-sys-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&pgdata);
 
@@ -93,7 +139,10 @@ fn boot_and_select_one() {
     env::set_var("PGCLIENTENCODING", "UTF8");
     env::set_var("LANG", "C");
 
-    let status = Command::new(prefix.join("bin/initdb"))
+    let initdb_bin = prefix
+        .join("bin")
+        .join(format!("initdb{}", env::consts::EXE_SUFFIX));
+    let status = Command::new(&initdb_bin)
         .args([
             "--allow-group-access",
             "--encoding",
@@ -105,14 +154,17 @@ fn boot_and_select_one() {
         ])
         .arg(&pgdata)
         .output()
-        .expect("failed to run initdb");
+        .unwrap_or_else(|e| panic!("failed to run {}: {e}", initdb_bin.display()));
     assert!(
         status.status.success(),
         "initdb failed: {}",
         String::from_utf8_lossy(&status.stderr)
     );
 
-    let bin = CString::new(prefix.join("bin/postgres").to_str().unwrap()).unwrap();
+    let postgres_bin = prefix
+        .join("bin")
+        .join(format!("postgres{}", env::consts::EXE_SUFFIX));
+    let bin = CString::new(postgres_bin.to_str().unwrap()).unwrap();
     let pgdata_c = CString::new(pgdata.to_str().unwrap()).unwrap();
     let args: Vec<CString> = [
         "--single",
@@ -138,6 +190,9 @@ fn boot_and_select_one() {
     .map(|s| CString::new(*s).unwrap())
     .collect();
 
+    #[cfg(windows)]
+    let devnull = CString::new("NUL").unwrap();
+    #[cfg(not(windows))]
     let devnull = CString::new("/dev/null").unwrap();
     let rmode = CString::new("r").unwrap();
 
@@ -192,4 +247,7 @@ fn boot_and_select_one() {
     assert!(types.contains(&b'Z'), "missing ReadyForQuery: {types:?}");
 
     let _ = std::fs::remove_dir_all(&pgdata);
+    if let Some(dir) = temp_runtime {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

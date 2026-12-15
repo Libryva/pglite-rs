@@ -8,16 +8,39 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-fn prefix() -> PathBuf {
-    std::env::var("PGLITE_TEST_PREFIX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install")
-        })
+struct TempCleanup(PathBuf);
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
-fn initdb(data_dir: &Path) {
-    let out = Command::new(prefix().join("bin/initdb"))
+fn resolve_prefix() -> (PathBuf, Option<TempCleanup>) {
+    if let Ok(prefix) = std::env::var("PGLITE_TEST_PREFIX") {
+        return (PathBuf::from(prefix), None);
+    }
+    let install = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install");
+    let initdb_name = format!("initdb{}", std::env::consts::EXE_SUFFIX);
+    if install.join("bin").join(&initdb_name).is_file() {
+        return (install, None);
+    }
+
+    let tar_path = Path::new(env!("PGLITE_RUNTIME_TAR"));
+    let temp = std::env::temp_dir().join(format!("pgl-smoke-rt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let file = std::fs::File::open(tar_path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", tar_path.display()));
+    tar::Archive::new(file)
+        .unpack(&temp)
+        .expect("unpack runtime tar for multiprocess smoke test");
+    (temp.clone(), Some(TempCleanup(temp)))
+}
+
+fn initdb(prefix: &Path, data_dir: &Path) {
+    let initdb_name = format!("initdb{}", std::env::consts::EXE_SUFFIX);
+    let out = Command::new(prefix.join("bin").join(initdb_name))
         .args([
             "--allow-group-access",
             "--encoding",
@@ -96,6 +119,7 @@ fn simple_query(stream: &mut UnixStream, sql: &str) -> Vec<u8> {
 
 #[test]
 fn spawn_smoke() {
+    let (prefix, _rt_guard) = resolve_prefix();
     let base = std::env::temp_dir().join(format!("pgl-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let data_dir = base.join("data");
@@ -104,9 +128,10 @@ fn spawn_smoke() {
     std::fs::create_dir_all(&sock_dir).unwrap();
     std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    initdb(&data_dir);
+    initdb(&prefix, &data_dir);
 
-    let mut child = Command::new(prefix().join("bin/postgres"))
+    let postgres_name = format!("postgres{}", std::env::consts::EXE_SUFFIX);
+    let mut child = Command::new(prefix.join("bin").join(postgres_name))
         .arg("-D")
         .arg(&data_dir)
         .arg("-k")
