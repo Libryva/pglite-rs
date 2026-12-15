@@ -24,6 +24,8 @@ pub enum Error {
     Protocol(String),
     #[error("boot failed: {0}")]
     Boot(String),
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
     #[error(
         "unsupported database cluster version `{found}` at `{}` (expected PostgreSQL `{expected}`); export and migrate the cluster before opening",
         path.display()

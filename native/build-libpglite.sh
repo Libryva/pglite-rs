@@ -58,6 +58,7 @@ if [ ! -f "$BUILD/config.status" ]; then
     "$ICU_CONFIGURE" \
     --without-readline \
     --with-zlib \
+    ${PG_CONFIGURE_EXTRA:-} \
     CFLAGS="-O2 -fPIC")
 fi
 

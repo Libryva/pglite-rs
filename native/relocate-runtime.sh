@@ -16,13 +16,13 @@ case "$(uname)" in
     EXE=".exe"
     for f in "$PREFIX/bin/initdb.exe" "$PREFIX/bin/postgres.exe" "$PREFIX/lib/postgresql/libpqwalreceiver.dll"; do
       [ -f "$f" ] || continue
-      deps="$(ldd "$f" 2>/dev/null | awk '{print $3}' | grep -iE '/(ucrt64|mingw64|clang64)/' || true)"
+      deps="$(ldd "$f" 2>/dev/null | awk '{print $3}' | grep -viE '^/([a-z]/)?windows/' | grep -iE '\.dll$' || true)"
       for dll in $deps; do [ -f "$dll" ] && cp -n "$dll" "$PREFIX/bin/"; done
     done
     if command -v strip >/dev/null 2>&1; then
       find "$PREFIX/bin" "$PREFIX/lib/postgresql" -maxdepth 1 \( -name '*.exe' -o -name '*.dll' \) -exec strip --strip-unneeded {} + 2>/dev/null || true
     fi
-    LIBS="$(cd "$PREFIX" && ls bin/*.dll | tr '\n' ' ')"
+    LIBS="$(cd "$PREFIX" && ls bin/*.dll 2>/dev/null | tr '\n' ' ' || true)"
     ;;
   Darwin)
     install_name_tool -id "@rpath/libpq.5.dylib" "$PREFIX/lib/libpq.5.dylib"
