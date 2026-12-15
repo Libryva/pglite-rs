@@ -1031,17 +1031,37 @@ fn win32_short_wide(path: &Path) -> Vec<u16> {
         ) -> u32;
     }
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let wide: Vec<u16> = resolved.as_os_str().encode_wide().chain(Some(0)).collect();
     let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
     if needed > 1 {
         let mut buf = vec![0u16; needed as usize];
         let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
         if written > 0 && written < needed {
             buf.truncate(written as usize);
-            return buf;
+            return strip_win32_verbatim_prefix(&buf);
         }
     }
-    wide[..wide.len().saturating_sub(1)].to_vec()
+    let fallback: Vec<u16> = path.as_os_str().encode_wide().collect();
+    strip_win32_verbatim_prefix(&fallback)
+}
+
+#[cfg(any(windows, test))]
+fn strip_win32_verbatim_prefix(wide: &[u16]) -> Vec<u16> {
+    const PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    const UNC: [u16; 4] = [b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
+    if let Some(rest) = wide.strip_prefix(&PREFIX) {
+        if let Some(unc_rest) = rest.strip_prefix(&UNC) {
+            let mut out = Vec::with_capacity(2 + unc_rest.len());
+            out.extend_from_slice(&[b'\\' as u16, b'\\' as u16]);
+            out.extend_from_slice(unc_rest);
+            return out;
+        }
+        if rest.len() >= 2 && rest[1] == b':' as u16 {
+            return rest.to_vec();
+        }
+    }
+    wide.to_vec()
 }
 
 #[cfg(windows)]
@@ -1163,6 +1183,20 @@ mod tests {
             assert_eq!(dead_read_cb(std::ptr::null_mut(), 8), -1);
             assert_eq!(dead_write_cb(std::ptr::null_mut(), 8), -1);
         }
+    }
+
+    #[test]
+    fn win32_verbatim_prefix_strip_handles_drive_and_unc() {
+        let drive: Vec<u16> = r"\\?\C:\Users\RUNNER~1\DB".encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&strip_win32_verbatim_prefix(&drive)).unwrap(),
+            r"C:\Users\RUNNER~1\DB"
+        );
+        let unc: Vec<u16> = r"\\?\UNC\srv\share\db".encode_utf16().collect();
+        assert_eq!(
+            String::from_utf16(&strip_win32_verbatim_prefix(&unc)).unwrap(),
+            r"\\srv\share\db"
+        );
     }
 
     #[test]
