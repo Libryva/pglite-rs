@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::db::{Backend, LocaleProvider, PGlite};
-use crate::engine::Engine;
+use crate::engine::{DataDirLock, Engine};
 use crate::error::Error;
 use pool::Pool;
 
@@ -66,6 +66,7 @@ impl Default for MultiProcessOptions {
 pub(crate) struct Server {
     child: Mutex<Child>,
     pid: i32,
+    _dir_lock: DataDirLock,
     pub(crate) sock_dir: PathBuf,
     pub(crate) sock_path: PathBuf,
 }
@@ -76,6 +77,7 @@ impl Server {
         data_dir: &Path,
         options: &MultiProcessOptions,
         pool_size: usize,
+        dir_lock: DataDirLock,
     ) -> Result<Arc<Server>, Error> {
         let sock_dir = Engine::ram_backed_dir().join(format!(
             "pgl-{}-{}",
@@ -93,7 +95,8 @@ impl Server {
         std::fs::create_dir_all(&sock_dir)?;
         std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700))?;
 
-        let mut cmd = Command::new(runtime_dir.join("bin/postgres"));
+        let mut cmd =
+            Command::new(runtime_dir.join(format!("bin/postgres{}", std::env::consts::EXE_SUFFIX)));
         cmd.arg("-D")
             .arg(data_dir)
             .arg("-k")
@@ -130,6 +133,7 @@ impl Server {
         let server = Arc::new(Server {
             child: Mutex::new(child),
             pid,
+            _dir_lock: dir_lock,
             sock_dir,
             sock_path,
         });
@@ -242,7 +246,7 @@ impl PGlite {
         let data_dir = data_dir.as_ref().to_path_buf();
         let runtime_dir = Engine::runtime_dir();
         Engine::extract_runtime_to(&runtime_dir)?;
-        Engine::run_initdb_at(
+        let dir_lock = DataDirLock::prepare_and_lock(
             &runtime_dir,
             &data_dir,
             &options.username,
@@ -250,7 +254,7 @@ impl PGlite {
         )?;
 
         let pool_size = options.max_connections.max(1);
-        let server = Server::spawn(&runtime_dir, &data_dir, &options, pool_size)?;
+        let server = Server::spawn(&runtime_dir, &data_dir, &options, pool_size, dir_lock)?;
         let config = pool::PoolConfig {
             min: options.min_connections.min(pool_size),
             max: pool_size,

@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::ffi::{CString, OsString};
+use std::fs::{File, OpenOptions};
+use std::io::Read;
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -254,6 +256,205 @@ pub(crate) struct Engine {
     boot_argv: Vec<*mut c_char>,
     env_backup: EnvBackup,
     entered_native: bool,
+    dir_lock: Option<DataDirLock>,
+}
+
+pub(crate) struct DataDirLock {
+    file: File,
+}
+
+impl DataDirLock {
+    pub(crate) fn prepare_and_lock(
+        runtime_dir: &Path,
+        data_dir: &Path,
+        username: &str,
+        locale_provider: LocaleProvider,
+    ) -> Result<Self, Error> {
+        Engine::validate_data_dir_version(data_dir)?;
+        if data_dir.join("PG_VERSION").exists() {
+            return Self::acquire_file_lock(data_dir, &data_dir.join(".pglite.lock"));
+        }
+
+        let _init_guard = ScopedInitLock::acquire(data_dir)?;
+        Engine::run_initdb_at(runtime_dir, data_dir, username, locale_provider)?;
+        Self::acquire_file_lock(data_dir, &data_dir.join(".pglite.lock"))
+    }
+
+    fn acquire_file_lock(data_dir: &Path, lock_path: &Path) -> Result<Self, Error> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(lock_path)?;
+        if !try_lock_exclusive(&file)? {
+            return Err(Error::DatabaseOwnership(format!(
+                "database directory `{}` is currently owned by another active process",
+                data_dir.display()
+            )));
+        }
+        Ok(Self { file })
+    }
+}
+
+impl Drop for DataDirLock {
+    fn drop(&mut self) {
+        let _ = unlock_exclusive(&self.file);
+    }
+}
+
+struct ScopedInitLock {
+    lock: Option<DataDirLock>,
+    path: Option<PathBuf>,
+}
+
+impl ScopedInitLock {
+    fn acquire(data_dir: &Path) -> Result<Self, Error> {
+        let Some(parent) = data_dir.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return Ok(Self {
+                lock: None,
+                path: None,
+            });
+        };
+        if !parent.exists() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in data_dir.to_string_lossy().as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        let init_lock_path = parent.join(format!(".pglite-init-{h:016x}.lock"));
+        match OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&init_lock_path)
+        {
+            Ok(file) => {
+                if !try_lock_exclusive(&file)? {
+                    return Err(Error::DatabaseOwnership(format!(
+                        "database directory `{}` is being initialized by another process",
+                        data_dir.display()
+                    )));
+                }
+                Ok(Self {
+                    lock: Some(DataDirLock { file }),
+                    path: Some(init_lock_path),
+                })
+            }
+            Err(_) => Ok(Self {
+                lock: None,
+                path: None,
+            }),
+        }
+    }
+}
+
+impl Drop for ScopedInitLock {
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        if let Some(p) = self.path.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.kind() == std::io::ErrorKind::WouldBlock || err.raw_os_error() == Some(libc::EWOULDBLOCK)
+    {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
+#[cfg(unix)]
+fn unlock_exclusive(file: &File) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    Ok(())
+}
+
+#[cfg(windows)]
+fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        h_event: *mut c_void,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LockFileEx(
+            hFile: *mut c_void,
+            dwFlags: u32,
+            dwReserved: u32,
+            nNumberOfBytesToLockLow: u32,
+            nNumberOfBytesToLockHigh: u32,
+            lpOverlapped: *mut Overlapped,
+        ) -> i32;
+    }
+    const LOCKFILE_FAIL_IMMEDIATELY: u32 = 0x00000001;
+    const LOCKFILE_EXCLUSIVE_LOCK: u32 = 0x00000002;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+
+    let mut overlapped = Overlapped {
+        internal: 0,
+        internal_high: 0,
+        offset: 0,
+        offset_high: 0,
+        h_event: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if ok != 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
+#[cfg(windows)]
+fn unlock_exclusive(file: &File) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn UnlockFile(
+            hFile: *mut c_void,
+            dwFileOffsetLow: u32,
+            dwFileOffsetHigh: u32,
+            nNumberOfBytesToUnlockLow: u32,
+            nNumberOfBytesToUnlockHigh: u32,
+        ) -> i32;
+    }
+    unsafe {
+        UnlockFile(file.as_raw_handle(), 0, 0, 1, 0);
+    }
+    Ok(())
 }
 
 pub(crate) struct SpawnedEngine {
@@ -282,6 +483,7 @@ impl Engine {
                     boot_argv: Vec::new(),
                     env_backup: EnvBackup::capture(),
                     entered_native: false,
+                    dir_lock: None,
                 };
                 match engine.boot() {
                     Ok(()) => {
@@ -289,6 +491,7 @@ impl Engine {
                         let _ = boot_tx.send(Ok(()));
                     }
                     Err(error) => {
+                        engine.dir_lock.take();
                         if engine.entered_native {
                             lifecycle.mark_poisoned(error.to_string());
                         } else {
@@ -303,6 +506,7 @@ impl Engine {
                     }
                 }
                 engine.run(cmd_rx);
+                engine.dir_lock.take();
             })
             .map_err(Error::Io)?;
         Ok(SpawnedEngine {
@@ -473,7 +677,12 @@ impl Engine {
 
     fn boot(&mut self) -> Result<(), Error> {
         self.extract_runtime()?;
-        self.run_initdb()?;
+        self.dir_lock = Some(DataDirLock::prepare_and_lock(
+            &self.runtime_dir,
+            &self.data_dir,
+            &self.options.username,
+            self.options.locale_provider,
+        )?);
 
         let compat_runtime = pg_compatible_path(&self.runtime_dir)?;
         let postgres_bin =
@@ -691,18 +900,24 @@ impl Engine {
         Ok(())
     }
 
-    fn run_initdb(&self) -> Result<(), Error> {
-        Self::run_initdb_at(
-            &self.runtime_dir,
-            &self.data_dir,
-            &self.options.username,
-            self.options.locale_provider,
-        )
-    }
-
     pub(crate) fn validate_data_dir_version(data_dir: &Path) -> Result<(), Error> {
+        if data_dir.exists() && !data_dir.is_dir() {
+            return Err(Error::InvalidConfig(format!(
+                "data directory path `{}` is not a directory",
+                data_dir.display()
+            )));
+        }
         let version_file = data_dir.join("PG_VERSION");
         if !version_file.exists() {
+            if data_dir.join("base").exists()
+                || data_dir.join("global").exists()
+                || data_dir.join("pg_wal").exists()
+            {
+                return Err(Error::Boot(format!(
+                    "corrupted or partial PostgreSQL directory `{}` is missing PG_VERSION (preserved for recovery)",
+                    data_dir.display()
+                )));
+            }
             return Ok(());
         }
         let raw = std::fs::read_to_string(&version_file)?;
@@ -714,6 +929,28 @@ impl Engine {
                 expected: expected.to_string(),
                 path: data_dir.to_path_buf(),
             });
+        }
+        let pg_control = data_dir.join("global/pg_control");
+        let Ok(meta) = std::fs::metadata(&pg_control) else {
+            return Err(Error::Boot(format!(
+                "corrupted PostgreSQL cluster `{}`: missing global/pg_control (preserved for recovery)",
+                data_dir.display()
+            )));
+        };
+        if meta.len() < 512 {
+            return Err(Error::Boot(format!(
+                "corrupted PostgreSQL cluster `{}`: truncated global/pg_control ({} bytes)",
+                data_dir.display(),
+                meta.len()
+            )));
+        }
+        let mut head = [0u8; 64];
+        File::open(&pg_control)?.read_exact(&mut head)?;
+        if head.iter().all(|&b| b == 0) {
+            return Err(Error::Boot(format!(
+                "corrupted PostgreSQL cluster `{}`: zeroed global/pg_control (preserved for recovery)",
+                data_dir.display()
+            )));
         }
         Ok(())
     }
@@ -743,7 +980,12 @@ impl Engine {
             LocaleProvider::Icu => &["--locale=C", "--locale-provider=icu", "--icu-locale=en"],
         };
         let output = Command::new(&initdb_bin)
-            .args(["--allow-group-access", "--encoding", "UTF8"])
+            .args([
+                "--allow-group-access",
+                "--data-checksums",
+                "--encoding",
+                "UTF8",
+            ])
             .args(locale_args)
             .args(["--auth=trust", "-U", username, "-D"])
             .arg(&compat_data)
