@@ -16,10 +16,18 @@ categories = ["external-ffi-bindings", "database"]
 name = "pglite_sys"
 
 [build-dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 ruzstd = "0.8"
+sha2 = "0.11"
+tar = "0.4"
+
+[dev-dependencies]
+ruzstd = "0.8"
+tar = "0.4"
 
 [dependencies]
 libc = "0.2"
+libz-sys = { version = "1.1", default-features = false, features = ["libc", "stock-zlib", "static"] }
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 super-pglite-rs-lib-aarch64-apple-darwin = { path = "../lib-aarch64-apple-darwin", version = "=0.2.8" }
@@ -33,8 +41,10 @@ super-pglite-rs-lib-x86_64-unknown-linux-gnu = { path = "../lib-x86_64-unknown-l
 [target.'cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))'.dependencies]
 super-pglite-rs-lib-aarch64-unknown-linux-gnu = { path = "../lib-aarch64-unknown-linux-gnu", version = "=0.2.8" }
 
-[target.'cfg(all(target_os = "windows", target_env = "gnu"))'.dependencies]
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
 super-pglite-rs-lib-x86_64-pc-windows-gnu = { path = "../lib-x86_64-pc-windows-gnu", version = "=0.2.8" }
 
 [features]
 icu = []
+pgcrypto = []
+pgvector = []

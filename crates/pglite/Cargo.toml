@@ -15,7 +15,6 @@ categories = ["database", "database-implementations"]
 name = "pglite"
 
 [build-dependencies]
-ruzstd = "0.8"
 
 [dependencies]
 super-pglite-rs-sys = { path = "../pglite-sys", version = "0.2.8" }
@@ -39,8 +38,8 @@ postgres = "0.19"
 default = ["socket"]
 multiple-process = []
 socket = []
-pgcrypto = []
-pgvector = []
+pgcrypto = ["super-pglite-rs-sys/pgcrypto"]
+pgvector = ["super-pglite-rs-sys/pgvector"]
 icu = ["super-pglite-rs-sys/icu"]
 replica = ["dep:rustls", "dep:webpki-roots"]
 full = [
