@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const ENGINE_TAG: &str = "engine-06c837c6a303-p3";
-const RELEASE_BASE: &str = "https://github.com/Midwess/pglite-rs/releases/download";
+const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/download";
 
 const EXTENSIONS: &[(&str, &str)] = &[
     ("pgcrypto", "CARGO_FEATURE_PGCRYPTO"),
@@ -81,7 +81,7 @@ fn variant_subdir() -> &'static str {
 }
 
 fn resolve_lib_dir() -> PathBuf {
-    PathBuf::from(env::var("DEP_PGLITE_LIB_DIR").expect("pglite-rs-sys did not export lib_dir"))
+    PathBuf::from(env::var("DEP_PGLITE_LIB_DIR").expect("super-pglite-rs-sys did not export lib_dir"))
 }
 
 // The runtime payload ships as pglite-runtime.tar.zst in published artifact
@@ -124,7 +124,7 @@ fn cache_dir() -> PathBuf {
         .or_else(|_| env::var("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| env::temp_dir())
-        .join(".cache/pglite-rs")
+        .join(".cache/super-pglite-rs")
         .join(ENGINE_TAG)
         .join(env::var("TARGET").unwrap())
         .join(variant_subdir())

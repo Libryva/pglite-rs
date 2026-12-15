@@ -1,6 +1,6 @@
 [package]
-name = "pglite-rs-lib-x86_64-pc-windows-gnu"
-description = "Prebuilt libpglite engine (in-process PostgreSQL) for x86_64-pc-windows-gnu, used by pglite-rs-sys"
+name = "super-pglite-rs-lib-x86_64-pc-windows-gnu"
+description = "Prebuilt libpglite engine (in-process PostgreSQL) for x86_64-pc-windows-gnu, used by super-pglite-rs-sys"
 links = "pglite-lib-x86_64-pc-windows-gnu"
 build = "build.rs"
 version.workspace = true

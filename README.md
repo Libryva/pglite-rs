@@ -1,22 +1,27 @@
-# pglite-rs
+# super-pglite-rs
 
-In-process PostgreSQL for Rust.
+In-process PostgreSQL for Rust — a production-ready local PostgreSQL for
+applications that embed the engine instead of running a server: macOS,
+Linux, and Windows.
 
-`pglite-rs` embeds the `postgres-pglite` engine in a Rust process. The crate
-package is `pglite-rs`; the Rust library import is `pglite`.
+`super-pglite-rs` embeds the `postgres-pglite` engine in a Rust process. The crate
+package is `super-pglite-rs`; the Rust library import is `pglite`.
 
-Full docs: https://midwess.com/pglite-rs
+Repository and issues: https://github.com/Libryva/pglite-rs (`release` is
+the default, production branch). Engine defects are fixed here, for every
+platform the crate ships — macOS, Linux, and Windows are all first-class
+targets, verified per platform before a release is cut.
 
 ## Install
 
 ```bash
-cargo add pglite-rs
+cargo add super-pglite-rs
 ```
 
 Use optional features when needed:
 
 ```bash
-cargo add pglite-rs --features multiple-process,replica
+cargo add super-pglite-rs --features multiple-process,replica
 ```
 
 ## First query

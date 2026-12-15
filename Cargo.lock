@@ -849,65 +849,13 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pglite-examples"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "futures",
- "pglite-rs",
  "postgres",
  "sqlx",
+ "super-pglite-rs",
  "tokio",
-]
-
-[[package]]
-name = "pglite-rs"
-version = "0.2.7"
-dependencies = [
- "bytes",
- "fallible-iterator",
- "futures",
- "libc",
- "pglite-rs-sys",
- "postgres",
- "postgres-protocol",
- "postgres-types",
- "rustls",
- "ruzstd",
- "tar",
- "thiserror",
- "webpki-roots 0.26.11",
-]
-
-[[package]]
-name = "pglite-rs-lib-aarch64-apple-darwin"
-version = "0.2.7"
-
-[[package]]
-name = "pglite-rs-lib-aarch64-unknown-linux-gnu"
-version = "0.2.7"
-
-[[package]]
-name = "pglite-rs-lib-x86_64-apple-darwin"
-version = "0.2.7"
-
-[[package]]
-name = "pglite-rs-lib-x86_64-pc-windows-gnu"
-version = "0.2.7"
-
-[[package]]
-name = "pglite-rs-lib-x86_64-unknown-linux-gnu"
-version = "0.2.7"
-
-[[package]]
-name = "pglite-rs-sys"
-version = "0.2.7"
-dependencies = [
- "libc",
- "pglite-rs-lib-aarch64-apple-darwin",
- "pglite-rs-lib-aarch64-unknown-linux-gnu",
- "pglite-rs-lib-x86_64-apple-darwin",
- "pglite-rs-lib-x86_64-pc-windows-gnu",
- "pglite-rs-lib-x86_64-unknown-linux-gnu",
- "ruzstd",
 ]
 
 [[package]]
@@ -1431,6 +1379,58 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "super-pglite-rs"
+version = "0.2.8"
+dependencies = [
+ "bytes",
+ "fallible-iterator",
+ "futures",
+ "libc",
+ "postgres",
+ "postgres-protocol",
+ "postgres-types",
+ "rustls",
+ "ruzstd",
+ "super-pglite-rs-sys",
+ "tar",
+ "thiserror",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "super-pglite-rs-lib-aarch64-apple-darwin"
+version = "0.2.8"
+
+[[package]]
+name = "super-pglite-rs-lib-aarch64-unknown-linux-gnu"
+version = "0.2.8"
+
+[[package]]
+name = "super-pglite-rs-lib-x86_64-apple-darwin"
+version = "0.2.8"
+
+[[package]]
+name = "super-pglite-rs-lib-x86_64-pc-windows-gnu"
+version = "0.2.8"
+
+[[package]]
+name = "super-pglite-rs-lib-x86_64-unknown-linux-gnu"
+version = "0.2.8"
+
+[[package]]
+name = "super-pglite-rs-sys"
+version = "0.2.8"
+dependencies = [
+ "libc",
+ "ruzstd",
+ "super-pglite-rs-lib-aarch64-apple-darwin",
+ "super-pglite-rs-lib-aarch64-unknown-linux-gnu",
+ "super-pglite-rs-lib-x86_64-apple-darwin",
+ "super-pglite-rs-lib-x86_64-pc-windows-gnu",
+ "super-pglite-rs-lib-x86_64-unknown-linux-gnu",
+]
 
 [[package]]
 name = "syn"

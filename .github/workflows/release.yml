@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [release, main]
     tags:
       - "v*"
   workflow_dispatch:
@@ -96,7 +96,7 @@ jobs:
         run: |
           rustup target add x86_64-pc-windows-gnullvm
           export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=clang
-          cargo test -p pglite-rs -p pglite-rs-sys --target x86_64-pc-windows-gnullvm
+          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnullvm
 
       - name: Stage + verify lib-crate payload (Unix)
         if: runner.os != 'Windows'
@@ -111,7 +111,7 @@ jobs:
           libdir="$RUNNER_TEMP/pglite-zst"
           mkdir -p "$libdir"
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
-          PGLITE_LIB_DIR="$libdir" cargo build -p pglite-rs --tests
+          PGLITE_LIB_DIR="$libdir" cargo build -p super-pglite-rs --tests
 
       - name: Stage lib-crate payload (Windows)
         if: runner.os == 'Windows'
@@ -173,7 +173,7 @@ jobs:
             return 1
           }
           for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-gnu; do
-            publish "pglite-rs-lib-$target" --allow-dirty --no-verify
+            publish "super-pglite-rs-lib-$target" --allow-dirty --no-verify
           done
-          publish pglite-rs-sys --no-verify
-          publish pglite-rs --no-verify
+          publish super-pglite-rs-sys --no-verify
+          publish super-pglite-rs --no-verify

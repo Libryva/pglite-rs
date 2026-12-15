@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const ENGINE_TAG: &str = "engine-06c837c6a303-p3";
-const RELEASE_BASE: &str = "https://github.com/Midwess/pglite-rs/releases/download";
+const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/download";
 
 fn main() {
     println!("cargo:rerun-if-env-changed=PGLITE_LIB_DIR");
@@ -124,7 +124,7 @@ fn download_prebuilt() -> PathBuf {
         .or_else(|_| env::var("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|_| env::temp_dir())
-        .join(".cache/pglite-rs")
+        .join(".cache/super-pglite-rs")
         .join(ENGINE_TAG)
         .join(&target)
         .join(variant_subdir());
