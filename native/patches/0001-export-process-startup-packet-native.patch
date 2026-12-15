@@ -1,18 +1,33 @@
 diff --git a/src/backend/tcop/backend_startup.c b/src/backend/tcop/backend_startup.c
-index dd3307cb76..d294c313fd 100644
+index 2f44714af6..cdc75772cf 100644
 --- a/src/backend/tcop/backend_startup.c
 +++ b/src/backend/tcop/backend_startup.c
-@@ -47,7 +47,7 @@ bool		Trace_connection_negotiation = false;
+@@ -75,9 +75,10 @@ typedef struct PendingCancelRequest
+ 
  static void BackendInitialize(ClientSocket *client_sock, CAC_state cac);
  static int	ProcessSSLStartup(Port *port);
- 
 -#if defined(__EMSCRIPTEN__)
 +#if defined(__EMSCRIPTEN__) || defined(__PGLITE__)
- int	ProcessStartupPacket(Port *port, bool ssl_done, bool gss_done);
+ int	ProcessStartupPacket(Port *port, bool ssl_done, bool gss_done,
+ 						 PendingCancelRequest *cancel_req);
++int	pgl_process_startup_packet(Port *port, bool ssl_done, bool gss_done);
  #else
- static int	ProcessStartupPacket(Port *port, bool ssl_done, bool gss_done);
-@@ -461,6 +461,8 @@ reject:
+ static int	ProcessStartupPacket(Port *port, bool ssl_done, bool gss_done,
+ 								 PendingCancelRequest *cancel_req);
+@@ -521,8 +522,20 @@ reject:
+  * should make no assumption here about the order in which the client may make
+  * requests.
   */
++#ifdef __PGLITE__
++int
++pgl_process_startup_packet(Port *port, bool ssl_done, bool gss_done)
++{
++	PendingCancelRequest cancel_req = {0};
++
++	return ProcessStartupPacket(port, ssl_done, gss_done, &cancel_req);
++}
++#endif
++
  #if defined(__EMSCRIPTEN__)
  int EMSCRIPTEN_KEEPALIVE
 +#elif defined(__PGLITE__)

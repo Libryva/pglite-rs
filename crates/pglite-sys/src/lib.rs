@@ -42,7 +42,13 @@ extern "C" {
     pub fn pgl_backend_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
 
     pub fn pgl_getMyProcPort() -> *mut Port;
-    pub fn ProcessStartupPacket(port: *mut Port, ssl_done: bool, gss_done: bool) -> c_int;
+    pub fn pgl_process_startup_packet(port: *mut Port, ssl_done: bool, gss_done: bool) -> c_int;
+    pub fn ProcessStartupPacket(
+        port: *mut Port,
+        ssl_done: bool,
+        gss_done: bool,
+        cancel_req: *mut c_void,
+    ) -> c_int;
     pub fn pgl_sendConnData();
 
     pub fn PostgresMainLoopOnce();

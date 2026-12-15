@@ -9,7 +9,10 @@ use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 use tar::{Archive, Builder, EntryType, Header};
 
-const ENGINE_TAG: &str = "engine-06c837c6a303-p3";
+const PG_VERSION: &str = "18.7";
+const PG_MAJOR: &str = "18";
+const PG_SOURCE_COMMIT: &str = "ab4b4ca19bf9a6f234f4200fd8593dcca4b964c5";
+const ENGINE_TAG: &str = "engine-18.7-ab4b4ca19b-p1";
 const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/download";
 
 const EXTENSIONS: &[(&str, &str)] = &[
@@ -33,17 +36,36 @@ fn main() {
     if env::var_os("DOCS_RS").is_some() {
         println!("cargo:lib_dir=");
         println!("cargo:runtime_tar=");
+        println!("cargo:pg_version={PG_VERSION}");
+        println!("cargo:pg_major={PG_MAJOR}");
+        println!("cargo:pg_source_commit={PG_SOURCE_COMMIT}");
+        println!("cargo:engine_tag={ENGINE_TAG}");
+        println!("cargo:native_patch_digest=docs-rs");
+        println!("cargo:artifact_fingerprint=docs-rs");
+        println!("cargo:engine_features=docs-rs");
+        println!("cargo:engine_target=docs-rs");
         return;
     }
 
     validate_target();
 
+    let target = env::var("TARGET").unwrap_or_default();
     let lib_dir = resolve_lib_dir();
+    let patch_digest = compute_native_patch_digest();
+    let engine_features = enabled_feature_list();
     println!("cargo:lib_dir={}", lib_dir.display());
+    println!("cargo:pg_version={PG_VERSION}");
+    println!("cargo:pg_major={PG_MAJOR}");
+    println!("cargo:pg_source_commit={PG_SOURCE_COMMIT}");
     println!("cargo:engine_tag={ENGINE_TAG}");
+    println!("cargo:native_patch_digest={patch_digest}");
+    println!("cargo:engine_features={engine_features}");
+    println!("cargo:engine_target={target}");
 
     let link_dir = prepare_static_lib(&lib_dir);
     let runtime_tar = prepare_runtime_tar(&lib_dir);
+    let artifact_fp = compute_artifact_fingerprint(&link_dir.join("libpglite.a"), &runtime_tar);
+    println!("cargo:artifact_fingerprint={artifact_fp}");
     println!("cargo:runtime_tar={}", runtime_tar.display());
     println!(
         "cargo:rustc-env=PGLITE_RUNTIME_TAR={}",
@@ -714,6 +736,99 @@ fn sha256_file(path: &Path) -> String {
             break;
         }
         hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn enabled_feature_list() -> String {
+    let mut active = Vec::new();
+    for (flag, name) in [
+        ("CARGO_FEATURE_ICU", "icu"),
+        ("CARGO_FEATURE_PGCRYPTO", "pgcrypto"),
+        ("CARGO_FEATURE_PGVECTOR", "pgvector"),
+    ] {
+        if env::var_os(flag).is_some() {
+            active.push(name);
+        }
+    }
+    if active.is_empty() {
+        "core".to_string()
+    } else {
+        active.join(",")
+    }
+}
+
+fn compute_native_patch_digest() -> String {
+    let native_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../native");
+    let patches_dir = native_dir.join("patches");
+    if !patches_dir.is_dir() {
+        return "packaged".to_string();
+    }
+    let mut paths = Vec::new();
+    if let Ok(rd) = fs::read_dir(&patches_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("patch") {
+                paths.push(p);
+            }
+        }
+    }
+    paths.sort();
+    for rel in [
+        "build-libpglite.sh",
+        "build-extensions.sh",
+        "pglite_native.c",
+        "pglite_native.h",
+        "pglite_reset.c",
+        "pglite_static_ext.c",
+    ] {
+        let p = native_dir.join(rel);
+        if p.is_file() {
+            paths.push(p);
+        }
+    }
+    let mut hasher = Sha256::new();
+    for path in paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+        if let Ok(bytes) = fs::read(&path) {
+            hasher.update(
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_bytes(),
+            );
+            hasher.update(b"\0");
+            hasher.update(&bytes);
+        }
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn compute_artifact_fingerprint(static_lib: &Path, runtime_tar: &Path) -> String {
+    let mut hasher = Sha256::new();
+    for path in [static_lib, runtime_tar] {
+        let mut f = File::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf).expect("read artifact for fingerprint");
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        hasher.update(b"|");
     }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(64);

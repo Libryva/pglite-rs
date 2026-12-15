@@ -4,7 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/postgres-pglite"
 OUT="$ROOT/native/out"
-CC="${CC:-clang}"
+if [ -z "${CC:-}" ]; then
+  if command -v clang >/dev/null 2>&1; then
+    CC=clang
+  else
+    CC=gcc
+  fi
+fi
 
 ICU_CONFIGURE="--without-icu"
 ICU_ARCHIVES=""
@@ -86,13 +92,30 @@ make -C "$BUILD" install COPT="$PGLITE_DEFS" LDFLAGS_EX="$LINK_OBJS" LDFLAGS_SL=
 rm -f "$BUILD/src/backend/main/main.o"
 make -C "$BUILD/src/backend/main" main.o COPT="$PGLITE_DEFS -Dmain=pgl_backend_main"
 
+STATIC_PLPGSQL_DIR="$OUT/static_plpgsql"
+rm -rf "$STATIC_PLPGSQL_DIR"
+mkdir -p "$STATIC_PLPGSQL_DIR"
+PLPGSQL_CPPFLAGS="-I$BUILD/src/pl/plpgsql/src -I$SRC/src/pl/plpgsql/src -I$BUILD/src/include -I$SRC/src/include"
+case "$(uname)" in
+  MINGW*|MSYS*)
+    PLPGSQL_CPPFLAGS="$PLPGSQL_CPPFLAGS -I$SRC/src/include/port/win32 -DWIN32_STACK_RLIMIT=4194304 -DBUILDING_DLL"
+    ;;
+esac
+for f in pl_comp.c pl_exec.c pl_funcs.c pl_gram.c pl_handler.c pl_scanner.c; do
+  src_c="$SRC/src/pl/plpgsql/src/$f"
+  [ -f "$BUILD/src/pl/plpgsql/src/$f" ] && src_c="$BUILD/src/pl/plpgsql/src/$f"
+  "$CC" -O2 -fPIC $PLPGSQL_CPPFLAGS $PGLITE_DEFS \
+    -DPg_magic_func=pgl_plpgsql_Pg_magic_func -D_PG_init=pgl_plpgsql_PG_init \
+    -c "$src_c" -o "$STATIC_PLPGSQL_DIR/${f%.c}.o"
+done
+
 BACKEND_OBJS="$(cd "$BUILD" && cat $(find src/backend src/timezone -name objfiles.txt) | tr ' ' '\n' | sed '/^$/d' | sort -u)"
 
 if [ "$(uname)" = "Darwin" ]; then
   (cd "$BUILD" && libtool -static -o "$OUT/libpglite.a" $BACKEND_OBJS \
     src/common/libpgcommon_srv.a src/port/libpgport_srv.a \
     "$OUT/pglitec.o" "$OUT/pglite_native.o" "$OUT/pglite_reset.o" \
-    "$OUT/pglite_static_ext.o" $ICU_ARCHIVES)
+    "$OUT/pglite_static_ext.o" "$STATIC_PLPGSQL_DIR"/*.o $ICU_ARCHIVES)
 else
   (cd "$BUILD" && {
     echo "create libpglite.a"
@@ -102,10 +125,11 @@ else
     case "$(uname)" in MINGW*|MSYS*) echo "delete getopt_srv.o getopt_long_srv.o" ;; esac
     echo "addmod ../pglitec.o"; echo "addmod ../pglite_native.o"; echo "addmod ../pglite_reset.o"
     echo "addmod ../pglite_static_ext.o"
-    case "$(uname)" in MINGW*|MSYS*)
-      for o in src/pl/plpgsql/src/*.o; do echo "addmod $o"; done ;;
-    esac
-    for a in $ICU_ARCHIVES; do echo "addlib $a"; done
+    for o in ../static_plpgsql/*.o; do echo "addmod $o"; done
+    for a in $ICU_ARCHIVES; do
+      if command -v cygpath >/dev/null 2>&1; then a="$(cygpath -m "$a")"; fi
+      echo "addlib $a"
+    done
     echo "save"
     echo "end"
   } | ar -M && mv -f libpglite.a "$OUT/libpglite.a")

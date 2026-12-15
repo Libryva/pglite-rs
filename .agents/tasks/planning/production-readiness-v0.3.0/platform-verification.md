@@ -27,3 +27,12 @@
 | `x86_64-pc-windows-msvc` | Native Windows 11 host (`cargo check -p super-pglite-rs-sys --target x86_64-pc-windows-msvc`) | Expected FAIL exit 101 | Fails early in `validate_target()` with explicit Tier 1 GNU instruction | Eliminates silent fallthrough to `curl` 404. |
 | `x86_64-pc-windows-gnullvm` | Inspected `validate_target()` gating | Rejected by default unless `PGLITE_ALLOW_UNSUPPORTED_TARGET=1` + `PGLITE_LIB_DIR` | Requires LLVM-MinGW UCRT/libc++ (`CLANG64`), distinct from `MINGW64` MSVCRT | Deferred Tier 2 evaluation; not mixed with Tier 1 `x86_64-pc-windows-gnu`. |
 | `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu` | Workspace manifests & `lib-*/build.rs` updated; CI workflow updated | Cross-target `lib-*` unit test/doc check ok on macOS; native build/run pending CI runner | Pending GitHub-hosted runner execution (`macos-15-intel`, `ubuntu-24.04-arm`) | Tracked for Phase 2 + Phase 15 CI execution. |
+
+
+## Phase 2 PostgreSQL 18.7 Verification (2026-12-15, Branch `feat/v0.3.0-production-readiness`)
+
+| Target | Payload & Environment | Build / Link | Runtime Execution | Notes |
+|---|---|---|---|---|
+| `aarch64-apple-darwin` | Native `ab4b4ca1` PG 18.7 + `0001..0017` + static `plpgsql` | PASS (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`) | PASS (`pg18_engine`, `crud`, `transactions`, `persistence`, `multiprocess` 9/9, `extensions` w/ `pgcrypto,pgvector`, offline clean consumer `CLEAN_PG18_PLPGSQL_OK` w/o `-Wl,-export_dynamic`) | Verifies `PostgreSQL 18.7`, `data_checksums=on`, `io_method=sync`, `uuidv7()`, PG 17 `UnsupportedDatabaseVersion` guard, static `plpgsql`. |
+| `x86_64-pc-windows-gnu` | MSYS2 `MINGW64` `gcc` | Compiled backend + `src/bin/*` + `static_plpgsql/*.o`; hit `ar -M` `/c/...` path failure, fixed in `native/build-libpglite.sh` (`../static_plpgsql/*.o`) | Pending re-run (`windows` host offline + GitHub CI `windows-2022`) | Blocked locally only by Win32 `ar.exe` stdin path syntax (fixed) and remote Windows host unreachable. |
+| `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin` | CI matrix (`ubuntu-22.04`, `ubuntu-24.04-arm`, `macos-15-intel`) + clean Ubuntu 24.04 x64 runtime | Pending CI trigger (Step 3) | Pending CI trigger | Workflow cache key updated to include `postgres-pglite` gitlink SHA and `macos-15` ARM64 runner. |

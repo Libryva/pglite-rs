@@ -246,6 +246,7 @@ impl PGlite {
         temp_dir: Option<Arc<TempDataDir>>,
         options: PGliteOptions,
     ) -> Result<PGlite, Error> {
+        Engine::validate_data_dir_version(&data_dir)?;
         if OPEN.swap(true, Ordering::SeqCst) {
             return Err(Error::AlreadyOpen);
         }

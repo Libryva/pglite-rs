@@ -62,5 +62,32 @@ pub use replica::{
 pub use row::{Column, Row};
 pub use transaction::Transaction;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineIdentity {
+    pub crate_version: &'static str,
+    pub pg_version: &'static str,
+    pub pg_major: &'static str,
+    pub pg_source_commit: &'static str,
+    pub engine_tag: &'static str,
+    pub native_patch_digest: &'static str,
+    pub target: &'static str,
+    pub features: &'static str,
+    pub artifact_fingerprint: &'static str,
+}
+
+pub fn engine_identity() -> EngineIdentity {
+    EngineIdentity {
+        crate_version: env!("CARGO_PKG_VERSION"),
+        pg_version: env!("PGLITE_PG_VERSION"),
+        pg_major: env!("PGLITE_PG_MAJOR"),
+        pg_source_commit: env!("PGLITE_PG_SOURCE_COMMIT"),
+        engine_tag: env!("PGLITE_ENGINE_TAG"),
+        native_patch_digest: env!("PGLITE_NATIVE_PATCH_DIGEST"),
+        target: env!("PGLITE_ENGINE_TARGET"),
+        features: env!("PGLITE_ENGINE_FEATURES"),
+        artifact_fingerprint: env!("PGLITE_ARTIFACT_FINGERPRINT"),
+    }
+}
+
 pub(crate) static RUNTIME_TAR: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/pglite-runtime.tar"));

@@ -2,11 +2,50 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn export_sys_env(dep_var: &str, env_var: &str, default: &str) {
+    let val = env::var(dep_var).unwrap_or_else(|_| default.to_string());
+    println!("cargo:rustc-env={env_var}={val}");
+}
+
 fn main() {
     let dest = PathBuf::from(env::var("OUT_DIR").unwrap()).join("pglite-runtime.tar");
 
+    export_sys_env("DEP_PGLITE_PG_VERSION", "PGLITE_PG_VERSION", "18.7");
+    export_sys_env("DEP_PGLITE_PG_MAJOR", "PGLITE_PG_MAJOR", "18");
+    export_sys_env(
+        "DEP_PGLITE_PG_SOURCE_COMMIT",
+        "PGLITE_PG_SOURCE_COMMIT",
+        "ab4b4ca19bf9a6f234f4200fd8593dcca4b964c5",
+    );
+    export_sys_env(
+        "DEP_PGLITE_ENGINE_TAG",
+        "PGLITE_ENGINE_TAG",
+        "engine-18.7-ab4b4ca19b-p1",
+    );
+    export_sys_env(
+        "DEP_PGLITE_NATIVE_PATCH_DIGEST",
+        "PGLITE_NATIVE_PATCH_DIGEST",
+        "unknown",
+    );
+    export_sys_env(
+        "DEP_PGLITE_ENGINE_FEATURES",
+        "PGLITE_ENGINE_FEATURES",
+        "core",
+    );
+    export_sys_env(
+        "DEP_PGLITE_ENGINE_TARGET",
+        "PGLITE_ENGINE_TARGET",
+        &env::var("TARGET").unwrap_or_default(),
+    );
+    export_sys_env(
+        "DEP_PGLITE_ARTIFACT_FINGERPRINT",
+        "PGLITE_ARTIFACT_FINGERPRINT",
+        "unknown",
+    );
+
     if env::var_os("DOCS_RS").is_some() {
         fs::write(&dest, []).expect("cannot write stub runtime tar");
+        println!("cargo:rustc-env=PGLITE_RUNTIME_TAR={}", dest.display());
         return;
     }
 
