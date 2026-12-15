@@ -211,14 +211,25 @@ impl Engine {
         std::env::set_var("PGCLIENTENCODING", "UTF8");
         std::env::set_var("LANG", "C");
 
-        self.boot_strings
-            .push(CString::new(self.runtime_dir.join("bin/postgres").to_str().unwrap()).unwrap());
-        self.boot_strings
-            .push(CString::new(self.data_dir.to_str().unwrap()).unwrap());
-        let devnull = CString::new("/dev/null").unwrap();
-        let rmode = CString::new("r").unwrap();
+        let compat_runtime = pg_compatible_path(&self.runtime_dir)?;
+        let postgres_bin =
+            compat_runtime.join(format!("bin/postgres{}", std::env::consts::EXE_SUFFIX));
+        if !postgres_bin.is_file() {
+            return Err(Error::Boot(format!(
+                "missing postgres binary at {}",
+                postgres_bin.display()
+            )));
+        }
 
-        let mut arg_strings: Vec<String> = [
+        self.boot_strings.push(path_to_c_arg(&postgres_bin)?);
+        let compat_data = path_to_c_arg(&self.data_dir)?;
+        self.boot_strings.push(compat_data.clone());
+        let devnull = CString::new(if cfg!(windows) { "NUL" } else { "/dev/null" })
+            .map_err(|e| Error::InvalidConfig(e.to_string()))?;
+        let rmode = CString::new("r").map_err(|e| Error::InvalidConfig(e.to_string()))?;
+
+        let mut arg_cstrings: Vec<CString> = Vec::new();
+        for flag in [
             "--single",
             "-O",
             "-j",
@@ -238,25 +249,20 @@ impl Engine {
             "max_parallel_workers_per_gather=0",
             "-c",
             "max_parallel_maintenance_workers=0",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        ] {
+            arg_cstrings.push(str_to_cstring(flag)?);
+        }
         if self.options.relaxed_durability {
-            arg_strings.push("-F".into());
+            arg_cstrings.push(str_to_cstring("-F")?);
         }
         for param in &self.options.start_params {
-            arg_strings.push("-c".into());
-            arg_strings.push(param.clone());
+            arg_cstrings.push(str_to_cstring("-c")?);
+            arg_cstrings.push(str_to_cstring(param)?);
         }
-        arg_strings.push("-D".into());
-        arg_strings.push(self.data_dir.to_str().unwrap().into());
-        arg_strings.push(self.options.database.clone());
-        self.boot_strings.extend(
-            arg_strings
-                .iter()
-                .map(|a| CString::new(a.as_str()).unwrap()),
-        );
+        arg_cstrings.push(str_to_cstring("-D")?);
+        arg_cstrings.push(compat_data);
+        arg_cstrings.push(str_to_cstring(&self.options.database)?);
+        self.boot_strings.extend(arg_cstrings);
         let bin = &self.boot_strings[0];
         let args = &self.boot_strings[2..];
 
@@ -337,22 +343,47 @@ impl Engine {
     }
 
     pub(crate) fn extract_runtime_to(runtime_dir: &Path) -> Result<(), Error> {
-        if runtime_dir.join(".extracted").exists() {
+        let initdb_rel = format!("bin/initdb{}", std::env::consts::EXE_SUFFIX);
+        let postgres_rel = format!("bin/postgres{}", std::env::consts::EXE_SUFFIX);
+        if runtime_dir.join(".extracted").exists()
+            && runtime_dir.join(&initdb_rel).is_file()
+            && runtime_dir.join(&postgres_rel).is_file()
+        {
             return Ok(());
         }
-        let staging = runtime_dir.with_file_name(format!(
-            "{}.staging-{}",
-            runtime_dir.file_name().unwrap().to_string_lossy(),
-            std::process::id()
-        ));
+        let name = runtime_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "pglite-runtime".to_string());
+        let staging = runtime_dir.with_file_name(format!("{name}.staging-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir_all(&staging)?;
         let mut archive = tar::Archive::new(crate::RUNTIME_TAR);
         archive.unpack(&staging)?;
         std::fs::write(staging.join(".extracted"), b"")?;
-        if std::fs::rename(&staging, runtime_dir).is_err() {
+        let mut renamed = false;
+        for attempt in 0..5 {
+            match std::fs::rename(&staging, runtime_dir) {
+                Ok(()) => {
+                    renamed = true;
+                    break;
+                }
+                Err(err)
+                    if cfg!(windows)
+                        && err.kind() == std::io::ErrorKind::PermissionDenied
+                        && attempt < 4 =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+                Err(_) => break,
+            }
+        }
+        if !renamed {
             let _ = std::fs::remove_dir_all(&staging);
-            if !runtime_dir.join(".extracted").exists() {
+            if !(runtime_dir.join(".extracted").exists()
+                && runtime_dir.join(&initdb_rel).is_file()
+                && runtime_dir.join(&postgres_rel).is_file())
+            {
                 return Err(Error::Boot(
                     "runtime extraction race lost and target invalid".into(),
                 ));
@@ -398,15 +429,25 @@ impl Engine {
         if data_dir.join("PG_VERSION").exists() {
             return Ok(());
         }
+        std::fs::create_dir_all(data_dir)?;
+        let compat_runtime = pg_compatible_path(runtime_dir)?;
+        let initdb_bin = compat_runtime.join(format!("bin/initdb{}", std::env::consts::EXE_SUFFIX));
+        if !initdb_bin.is_file() {
+            return Err(Error::Boot(format!(
+                "missing initdb binary at {}",
+                initdb_bin.display()
+            )));
+        }
+        let compat_data = pg_compatible_path(data_dir)?;
         let locale_args: &[&str] = match locale_provider {
             LocaleProvider::Libc => &["--locale=C", "--locale-provider=libc"],
             LocaleProvider::Icu => &["--locale=C", "--locale-provider=icu", "--icu-locale=en"],
         };
-        let output = Command::new(runtime_dir.join("bin/initdb"))
+        let output = Command::new(&initdb_bin)
             .args(["--allow-group-access", "--encoding", "UTF8"])
             .args(locale_args)
             .args(["--auth=trust", "-U", username, "-D"])
-            .arg(data_dir)
+            .arg(&compat_data)
             .env("TZ", "UTC")
             .output()?;
         if !output.status.success() {
@@ -417,6 +458,132 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+fn str_to_cstring(value: &str) -> Result<CString, Error> {
+    CString::new(value)
+        .map_err(|_| Error::InvalidConfig("argument contains interior NUL byte".into()))
+}
+
+#[cfg(unix)]
+fn pg_compatible_path(path: &Path) -> Result<PathBuf, Error> {
+    Ok(path.to_path_buf())
+}
+
+#[cfg(unix)]
+fn path_to_c_arg(path: &Path) -> Result<CString, Error> {
+    use std::os::unix::ffi::OsStrExt;
+    CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+        Error::InvalidConfig(format!("path contains interior NUL: {}", path.display()))
+    })
+}
+
+#[cfg(windows)]
+fn win32_short_wide(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(
+            lpszLongPath: *const u16,
+            lpszShortPath: *mut u16,
+            cchBuffer: u32,
+        ) -> u32;
+    }
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed > 1 {
+        let mut buf = vec![0u16; needed as usize];
+        let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+        if written > 0 && written < needed {
+            buf.truncate(written as usize);
+            return buf;
+        }
+    }
+    wide[..wide.len().saturating_sub(1)].to_vec()
+}
+
+#[cfg(windows)]
+fn win32_wide_to_pg_bytes(wide: &[u16], original: &Path) -> Result<Vec<u8>, Error> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn WideCharToMultiByte(
+            CodePage: u32,
+            dwFlags: u32,
+            lpWideCharStr: *const u16,
+            cchWideChar: i32,
+            lpMultiByteStr: *mut u8,
+            cbMultiByte: i32,
+            lpDefaultChar: *const u8,
+            lpUsedDefaultChar: *mut i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    const WC_NO_BEST_FIT_CHARS: u32 = 0x0400;
+
+    if wide.is_empty() {
+        return Err(Error::InvalidConfig("path must not be empty".into()));
+    }
+    if wide.iter().all(|&u| u < 0x80) {
+        return Ok(wide.iter().map(|&u| u as u8).collect());
+    }
+    let mut used_default: i32 = 0;
+    let needed = unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            WC_NO_BEST_FIT_CHARS,
+            wide.as_ptr(),
+            wide.len() as i32,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            &mut used_default,
+        )
+    };
+    if needed <= 0 || used_default != 0 {
+        return Err(Error::InvalidConfig(format!(
+            "Windows path `{}` contains Unicode characters unsupported by PostgreSQL's ANSI filesystem API on this volume",
+            original.display()
+        )));
+    }
+    let mut bytes = vec![0u8; needed as usize];
+    let written = unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            WC_NO_BEST_FIT_CHARS,
+            wide.as_ptr(),
+            wide.len() as i32,
+            bytes.as_mut_ptr(),
+            needed,
+            std::ptr::null(),
+            &mut used_default,
+        )
+    };
+    if written <= 0 || used_default != 0 {
+        return Err(Error::InvalidConfig(format!(
+            "Windows path `{}` could not be encoded for PostgreSQL",
+            original.display()
+        )));
+    }
+    bytes.truncate(written as usize);
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn pg_compatible_path(path: &Path) -> Result<PathBuf, Error> {
+    use std::os::windows::ffi::OsStringExt;
+    let wide = win32_short_wide(path);
+    win32_wide_to_pg_bytes(&wide, path)?;
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+}
+
+#[cfg(windows)]
+fn path_to_c_arg(path: &Path) -> Result<CString, Error> {
+    let wide = win32_short_wide(path);
+    let bytes = win32_wide_to_pg_bytes(&wide, path)?;
+    CString::new(bytes).map_err(|_| {
+        Error::InvalidConfig(format!("path contains interior NUL: {}", path.display()))
+    })
 }
 
 #[cfg(test)]

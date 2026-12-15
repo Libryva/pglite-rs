@@ -10,6 +10,21 @@
 use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
 #[allow(unused_imports)]
 use libz_sys as _;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_aarch64_apple_darwin as _;
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_aarch64_unknown_linux_gnu as _;
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_apple_darwin as _;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_pc_windows_gnu as _;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_unknown_linux_gnu as _;
 
 #[repr(C)]
 pub struct Port {
