@@ -1,0 +1,39 @@
+diff --git a/src/backend/tcop/postgres.c b/src/backend/tcop/postgres.c
+index 4187440f0d..89ca6c2269 100644
+--- a/src/backend/tcop/postgres.c
++++ b/src/backend/tcop/postgres.c
+@@ -142,7 +142,7 @@ static bool DoingCommandRead = false;
+  */
+ static bool doing_extended_query_message = false;
+ #ifdef __PGLITE__
+-extern bool ignore_till_sync;
++extern volatile bool ignore_till_sync;
+ #else
+ static bool ignore_till_sync = false;
+ #endif
+@@ -200,7 +200,7 @@ static void disable_statement_timeout(void);
+ 
+ /* these must be volatile to ensure state is preserved across longjmp: */
+ #ifdef __PGLITE__
+-extern bool send_ready_for_query;
++extern volatile bool send_ready_for_query;
+ #else
+ bool send_ready_for_query = false;
+ #endif
+@@ -5046,11 +5046,15 @@ PostgresMain(const char *dbname, const char *username)
+ {
+ #ifndef __PGLITE__
+ 	sigjmp_buf	local_sigjmp_buf;
+-#endif
+ 	/* these must be volatile to ensure state is preserved across longjmp: */
+ 	volatile bool send_ready_for_query = true;
+ 	volatile bool idle_in_transaction_timeout_enabled = false;
+ 	volatile bool idle_session_timeout_enabled = false;
++#else
++	send_ready_for_query = true;
++	idle_in_transaction_timeout_enabled = false;
++	idle_session_timeout_enabled = false;
++#endif
+ 
+ 	Assert(dbname != NULL);
+ 	Assert(username != NULL);

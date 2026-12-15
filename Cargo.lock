@@ -896,7 +896,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pglite-examples"
-version = "0.2.8"
+version = "0.3.0"
 dependencies = [
  "futures",
  "postgres",
@@ -1441,7 +1441,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "super-pglite-rs"
-version = "0.2.8"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "fallible-iterator",
@@ -1459,27 +1459,27 @@ dependencies = [
 
 [[package]]
 name = "super-pglite-rs-lib-aarch64-apple-darwin"
-version = "0.2.8"
+version = "0.3.0"
 
 [[package]]
 name = "super-pglite-rs-lib-aarch64-unknown-linux-gnu"
-version = "0.2.8"
+version = "0.3.0"
 
 [[package]]
 name = "super-pglite-rs-lib-x86_64-apple-darwin"
-version = "0.2.8"
+version = "0.3.0"
 
 [[package]]
 name = "super-pglite-rs-lib-x86_64-pc-windows-gnu"
-version = "0.2.8"
+version = "0.3.0"
 
 [[package]]
 name = "super-pglite-rs-lib-x86_64-unknown-linux-gnu"
-version = "0.2.8"
+version = "0.3.0"
 
 [[package]]
 name = "super-pglite-rs-sys"
-version = "0.2.8"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "libc",

@@ -223,6 +223,8 @@ impl Engine {
             "-O",
             "-j",
             "-c",
+            "io_method=sync",
+            "-c",
             "search_path=public",
             "-c",
             "exit_on_error=false",
@@ -292,7 +294,7 @@ impl Engine {
             io.output.clear();
         });
         let rc = unsafe {
-            pglite_sys::ProcessStartupPacket(pglite_sys::pgl_getMyProcPort(), true, true)
+            pglite_sys::pgl_process_startup_packet(pglite_sys::pgl_getMyProcPort(), true, true)
         };
         if rc != 0 {
             return Err(Error::Boot(format!("startup packet rejected: {rc}")));
@@ -368,12 +370,31 @@ impl Engine {
         )
     }
 
+    pub(crate) fn validate_data_dir_version(data_dir: &Path) -> Result<(), Error> {
+        let version_file = data_dir.join("PG_VERSION");
+        if !version_file.exists() {
+            return Ok(());
+        }
+        let raw = std::fs::read_to_string(&version_file)?;
+        let found = raw.trim().to_string();
+        let expected = env!("PGLITE_PG_MAJOR");
+        if found != expected {
+            return Err(Error::UnsupportedDatabaseVersion {
+                found,
+                expected: expected.to_string(),
+                path: data_dir.to_path_buf(),
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn run_initdb_at(
         runtime_dir: &Path,
         data_dir: &Path,
         username: &str,
         locale_provider: LocaleProvider,
     ) -> Result<(), Error> {
+        Self::validate_data_dir_version(data_dir)?;
         if data_dir.join("PG_VERSION").exists() {
             return Ok(());
         }

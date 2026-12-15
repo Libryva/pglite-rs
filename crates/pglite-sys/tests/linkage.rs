@@ -218,8 +218,9 @@ fn boot_and_select_one() {
     unsafe { pglite_sys::pgl_startPGlite() };
 
     set_input(startup_packet());
-    let rc =
-        unsafe { pglite_sys::ProcessStartupPacket(pglite_sys::pgl_getMyProcPort(), true, true) };
+    let rc = unsafe {
+        pglite_sys::pgl_process_startup_packet(pglite_sys::pgl_getMyProcPort(), true, true)
+    };
     assert_eq!(rc, 0, "startup packet rejected");
     unsafe {
         pglite_sys::pgl_sendConnData();

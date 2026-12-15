@@ -24,6 +24,15 @@ pub enum Error {
     Protocol(String),
     #[error("boot failed: {0}")]
     Boot(String),
+    #[error(
+        "unsupported database cluster version `{found}` at `{}` (expected PostgreSQL `{expected}`); export and migrate the cluster before opening",
+        path.display()
+    )]
+    UnsupportedDatabaseVersion {
+        found: String,
+        expected: String,
+        path: std::path::PathBuf,
+    },
     #[error("postmaster failed to start: {0}")]
     PostmasterStart(String),
     #[error("connection pool exhausted: no connection became free within the acquire timeout")]
