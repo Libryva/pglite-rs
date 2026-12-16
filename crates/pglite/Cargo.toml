@@ -40,6 +40,8 @@ multiple-process = []
 socket = []
 pgcrypto = ["super-pglite-rs-sys/pgcrypto"]
 pgvector = ["super-pglite-rs-sys/pgvector"]
+pg_trgm = ["super-pglite-rs-sys/pg_trgm"]
+unaccent = ["super-pglite-rs-sys/unaccent"]
 icu = ["super-pglite-rs-sys/icu"]
 replica = ["dep:rustls", "dep:webpki-roots"]
 full = [
@@ -47,6 +49,8 @@ full = [
     "socket",
     "pgcrypto",
     "pgvector",
+    "pg_trgm",
+    "unaccent",
     "icu",
     "replica",
 ]

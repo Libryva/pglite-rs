@@ -18,6 +18,8 @@ const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/downlo
 const EXTENSIONS: &[(&str, &str)] = &[
     ("pgcrypto", "CARGO_FEATURE_PGCRYPTO"),
     ("pgvector", "CARGO_FEATURE_PGVECTOR"),
+    ("pg_trgm", "CARGO_FEATURE_PG_TRGM"),
+    ("unaccent", "CARGO_FEATURE_UNACCENT"),
 ];
 
 // Pinned SHA-256 hashes for GitHub-release fallback assets (`ENGINE_TAG`).

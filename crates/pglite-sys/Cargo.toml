@@ -48,3 +48,5 @@ super-pglite-rs-lib-x86_64-pc-windows-gnu = { path = "../lib-x86_64-pc-windows-g
 icu = []
 pgcrypto = []
 pgvector = []
+pg_trgm = []
+unaccent = []
