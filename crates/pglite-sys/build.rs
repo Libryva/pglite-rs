@@ -98,6 +98,8 @@ fn main() {
     }
 }
 
+include!("src/target_support.rs");
+
 fn validate_target() {
     let target = env::var("TARGET").unwrap_or_default();
     if env::var("PGLITE_ALLOW_UNSUPPORTED_TARGET").as_deref() == Ok("1")
@@ -111,48 +113,13 @@ fn validate_target() {
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
 
-    let supported = matches!(
-        (
-            os.as_str(),
-            arch.as_str(),
-            target_env.as_str(),
-            abi.as_str()
-        ),
-        ("macos", "aarch64", _, _)
-            | ("macos", "x86_64", _, _)
-            | ("linux", "x86_64", "gnu", _)
-            | ("linux", "aarch64", "gnu", _)
-            | ("windows", "x86_64", "gnu", "")
-    );
-
-    if supported {
+    if supported_target(&os, &arch, &target_env, &abi) {
         return;
     }
-
-    if os == "windows" && target_env == "msvc" {
-        panic!(
-            "super-pglite-rs does not support Windows MSVC target `{target}`. \
-             Use the supported Tier 1 GNU toolchain target `x86_64-pc-windows-gnu` \
-             (`rustup target add x86_64-pc-windows-gnu`)."
-        );
+    if let Some(message) = unsupported_target_message(&os, &target_env, &abi, &target) {
+        panic!("{message}");
     }
-    if os == "windows" && target_env == "gnu" && abi == "llvm" {
-        panic!(
-            "super-pglite-rs Tier 2 target `{target}` (gnullvm) is not verified for default builds. \
-             Use `x86_64-pc-windows-gnu`, or set PGLITE_ALLOW_UNSUPPORTED_TARGET=1 with PGLITE_LIB_DIR for testing."
-        );
-    }
-    if os == "linux" && target_env == "musl" {
-        panic!(
-            "super-pglite-rs does not support Linux musl target `{target}`. \
-             Supported Linux targets are `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`."
-        );
-    }
-    panic!(
-        "super-pglite-rs does not support target `{target}`. \
-         Supported Tier 1 targets: aarch64-apple-darwin, x86_64-apple-darwin, \
-         x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-gnu."
-    );
+    panic!("{}", generic_unsupported_target_message(&target));
 }
 
 fn has_engine_archive(dir: &Path) -> bool {
