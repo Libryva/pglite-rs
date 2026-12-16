@@ -70,6 +70,13 @@ db.close().await?;
 | `icu` | ICU locale provider. |
 | `full` | Enables all optional features. |
 
+## Benchmarks
+
+`cargo bench --features pgvector --bench engine` runs the Criterion micro
+benchmarks (point query, cached point query, vector kNN) and prints one-shot
+startup/insert/resource figures; the first open in a new process also pays
+runtime extraction for the current version.
+
 ## Runtime management
 
 The native runtime is extracted once per version into a fingerprinted

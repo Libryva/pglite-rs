@@ -41,6 +41,11 @@ webpki-roots = { version = "0.26", optional = true }
 futures = { version = "0.3", features = ["executor"] }
 libc = "0.2"
 postgres = "0.19"
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "engine"
+harness = false
 
 [features]
 default = ["socket"]
