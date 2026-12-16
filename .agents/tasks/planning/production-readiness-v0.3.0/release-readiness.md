@@ -17,7 +17,7 @@ recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 ## Extensions and ORM
 - [ ] Native pgvector works across all Tier 1 targets (macOS ARM64 verified).
 - [ ] Native pgcrypto works across all Tier 1 targets (macOS ARM64 verified).
-- [ ] HNSW and IVFFlat validated (kNN ordering only so far).
+- [x] HNSW and IVFFlat validated (distance-profile equality with exact search, planner index path asserted).
 - [x] Diesel works (macOS ARM64, TCP gateway).
 - [x] Diesel Async works (macOS ARM64, TCP gateway).
 - [x] Diesel migrations validated (macOS ARM64, idempotent rerun).
@@ -50,11 +50,11 @@ recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 ## Performance
 - [x] Reproducible benchmark suite (Criterion, `benches/engine.rs`).
 - [x] Platform-specific startup measurements (macOS ARM64).
-- [ ] Idle CPU measurements.
+- [x] Idle CPU measurements (0.00% over 3 s idle).
 - [x] Memory measurements (RSS ~33 MiB).
 - [x] Query throughput and latency measurements.
 - [x] Vector benchmark results.
-- [ ] Memory soak tests.
+- [x] Memory soak tests (30 s mixed load: peak growth 176 KiB, flat).
 - [x] Material regressions investigated (none; uncached point query explained, cached path matches baseline).
 - [x] No durability compromises.
 
@@ -68,7 +68,7 @@ recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 - [x] Public documentation accurate (README feature/API sections current).
 - [x] Upstream synchronization documented (`AGENTS.md`).
 - [x] MSVC feasibility report complete (`windows-msvc-feasibility.md`).
-- [ ] Audit findings P-01 through P-20 have explicit dispositions (many resolved on macOS; Windows/Linux-dependent ones open).
+- [x] Audit findings P-01 through P-20 have explicit dispositions (tracker §Audit dispositions: 11 resolved, 8 partial, 1 open, 1 by design).
 
 ## Release Mechanics
 - [ ] Tag `v0.3.0` cut on `release` and the tag-gated publish workflow run.

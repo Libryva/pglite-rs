@@ -7,6 +7,8 @@
 //! [`super-pglite-rs`](https://crates.io/crates/super-pglite-rs) crate unless you need the
 //! raw engine entry points.
 
+// Shared with build.rs via include!; the library itself only uses it in tests.
+#[allow(dead_code)]
 mod target_support;
 
 use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
