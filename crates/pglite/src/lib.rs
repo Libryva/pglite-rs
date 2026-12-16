@@ -30,8 +30,9 @@
 //!
 //! Runtime-agnostic: futures work on tokio, smol, async-std, or plain
 //! `futures::executor::block_on`. See the README for Cargo features
-//! (`pgvector`, `pgcrypto`, `icu`, `multiple-process`, `socket`, `replica`)
-//! and ORM integration over a unix socket.
+//! (`pgvector`, `pgcrypto`, `icu`, `multiple-process`, `socket`,
+//! `tcp-gateway`, `replica`) and ORM integration over a unix socket or a
+//! loopback TCP socket with SCRAM authentication.
 
 #[cfg(all(windows, feature = "multiple-process"))]
 compile_error!("the `multiple-process` feature is unix-only (child postmaster over unix sockets)");
@@ -39,6 +40,8 @@ compile_error!("the `multiple-process` feature is unix-only (child postmaster ov
 mod db;
 mod engine;
 mod error;
+#[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
+mod gateway;
 mod live;
 #[cfg(feature = "multiple-process")]
 mod multiple_process;
