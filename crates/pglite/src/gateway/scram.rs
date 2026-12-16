@@ -28,47 +28,8 @@ impl std::fmt::Debug for ScramCredentials {
     }
 }
 
-pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::io::Read as _;
-        let mut source = std::fs::File::open("/dev/urandom").map_err(Error::Io)?;
-        source.read_exact(buf).map_err(Error::Io)?;
-        Ok(())
-    }
-    #[cfg(windows)]
-    {
-        #[link(name = "bcrypt")]
-        extern "system" {
-            fn BCryptGenRandom(
-                alg: *mut std::ffi::c_void,
-                buf: *mut u8,
-                len: u32,
-                flags: u32,
-            ) -> i32;
-        }
-        let status =
-            unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, 2) };
-        if status < 0 {
-            return Err(Error::Protocol(format!(
-                "BCryptGenRandom failed with status {status:#x}"
-            )));
-        }
-        Ok(())
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = buf;
-        Err(Error::Protocol(
-            "no supported randomness source on this platform".into(),
-        ))
-    }
-}
-
 pub(crate) fn generate_password() -> Result<String, Error> {
-    let mut bytes = [0u8; 32];
-    fill_random(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    crate::random::hex_token(32)
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; KEY_LEN] {
@@ -123,7 +84,7 @@ pub(crate) fn parse_attribute<'a>(message: &'a str, name: &str) -> Option<&'a st
 impl ScramCredentials {
     pub(crate) fn new(username: &str, password: &[u8]) -> Result<Self, Error> {
         let mut salt = [0u8; SALT_LEN];
-        fill_random(&mut salt)?;
+        crate::random::fill_random(&mut salt)?;
         Ok(Self::from_parts(
             username.to_string(),
             salt,
@@ -157,7 +118,7 @@ impl ScramCredentials {
 
     pub(crate) fn server_first(&self, client_nonce: &str) -> Result<(String, String), Error> {
         let mut nonce = [0u8; NONCE_LEN];
-        fill_random(&mut nonce)?;
+        crate::random::fill_random(&mut nonce)?;
         let full_nonce = format!("{client_nonce}{}", B64.encode(nonce));
         let server_first = format!(
             "r={full_nonce},s={},i={}",
