@@ -86,6 +86,28 @@ Extraction is cross-process locked, staged uniquely, promoted atomically,
 recorded in a cryptographic manifest, and self-repairs a corrupted runtime
 on the next open.
 
+## Query helpers and maintenance
+
+```rust
+let affected = db.exec_affected("UPDATE users SET admin = true").await?;
+let row = db.query_one("SELECT count(*) FROM users", &[]).await?;
+let maybe = db.query_opt("SELECT name FROM users WHERE id = $1", &[&7]).await?;
+let mut stream = db.query_stream("SELECT id FROM users", &[]).await?;
+while let Some(row) = stream.next() {
+    let row = row?;
+}
+let rows = db.query_cached("SELECT name FROM users WHERE id = $1", &[&7]).await?;
+db.set_guc("work_mem", "16MB").await?;
+let value = db.get_guc("work_mem").await?;
+db.vacuum_analyze().await?;
+db.checkpoint().await?;
+let stats = db.stats().await?;
+```
+
+`query_cached` reuses a bounded cache of named prepared statements
+(in-process mode; multi-process sessions bypass it). `set_guc` validates the
+parameter against `pg_settings` and rejects unknown or restart-only ones.
+
 ## Transactions
 
 ```rust
