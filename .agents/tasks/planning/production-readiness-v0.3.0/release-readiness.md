@@ -1,6 +1,6 @@
 # Release Readiness Checklist — super-pglite-rs v0.3.0
 
-Status: **IN PROGRESS (Phase 0 Complete, Phase 1 Starting)**
+Status: **IN PROGRESS (Phases 0-5 implemented on `feat/v0.3.0-production-readiness`, pushed @ `05f149d` 2026-12-16; Tier-1 CI run 49750443208 dispatched 2026-12-16; Phases 6-15 pending)**
 
 ## Engine and Compatibility
 - [ ] PostgreSQL 18 verified at runtime.
