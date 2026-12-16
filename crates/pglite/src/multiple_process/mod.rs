@@ -85,6 +85,8 @@ pub(crate) struct Server {
     _parent_death: parent_death::ParentDeathGuard,
     pub(crate) sock_dir: PathBuf,
     pub(crate) sock_path: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) tcp_password: Option<String>,
 }
 
 impl Server {
@@ -102,6 +104,16 @@ impl Server {
             INSTANCE_COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
         let port = options.port.unwrap_or(5432);
+        let tcp_enabled = options
+            .listen_addresses
+            .as_deref()
+            .map(|addresses| !addresses.trim().is_empty())
+            .unwrap_or(false);
+        let tcp_password = if tcp_enabled {
+            Some(crate::random::hex_token(24)?)
+        } else {
+            None
+        };
         let sock_path = sock_dir.join(format!(".s.PGSQL.{port}"));
         if sock_path.as_os_str().len() > 96 {
             return Err(Error::PostmasterStart(format!(
@@ -158,6 +170,8 @@ impl Server {
             _parent_death: parent_death,
             sock_dir,
             sock_path,
+            data_dir: data_dir.to_path_buf(),
+            tcp_password,
         });
 
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -249,6 +263,22 @@ impl PGlite {
         }
     }
 
+    pub fn tcp_connection_uri(&self) -> Option<String> {
+        match self.backend() {
+            Backend::MultiProcess(pool) => {
+                let password = pool.server.tcp_password.as_deref()?;
+                let pidfile =
+                    std::fs::read_to_string(pool.server.data_dir.join("postmaster.pid")).ok()?;
+                let port = pidfile.lines().nth(3)?.trim();
+                Some(format!(
+                    "postgresql://{}:{}@127.0.0.1:{}/{}",
+                    pool.credentials.0, password, port, pool.credentials.1
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub fn connection_uri(&self) -> Option<String> {
         match self.backend() {
             Backend::MultiProcess(pool) => Some(format!(
@@ -290,8 +320,32 @@ impl PGlite {
             idle_ttl: options.idle_ttl,
         };
         let pool = Pool::start(server, config, &options.username, &options.database)?;
-        let db = PGlite::assemble(Backend::MultiProcess(Arc::new(pool)), data_dir);
+        let tcp_password = pool.server.tcp_password.clone();
+        let db = PGlite::assemble(Backend::MultiProcess(Arc::new(pool)), data_dir.clone());
+        if let Some(password) = tcp_password {
+            configure_tcp_scram(&db, &data_dir, &options.username, &password).await?;
+        }
         db.sweep_live_views().await?;
         Ok(db)
     }
+}
+
+async fn configure_tcp_scram(
+    db: &PGlite,
+    data_dir: &Path,
+    username: &str,
+    password: &str,
+) -> Result<(), Error> {
+    debug_assert!(password.chars().all(|c| c.is_ascii_hexdigit()));
+    let role = format!("\"{}\"", username.replace('"', "\"\""));
+    db.exec(&format!("ALTER USER {role} PASSWORD '{password}'"))
+        .await?;
+    let hba_path = data_dir.join("pg_hba.conf");
+    let existing = std::fs::read_to_string(&hba_path)?;
+    let tcp_rules = "host all all 0.0.0.0/0 scram-sha-256\nhost all all ::/0 scram-sha-256\n";
+    if !existing.starts_with(tcp_rules) {
+        std::fs::write(&hba_path, format!("{tcp_rules}{existing}"))?;
+    }
+    db.query("SELECT pg_reload_conf()", &[]).await?;
+    Ok(())
 }

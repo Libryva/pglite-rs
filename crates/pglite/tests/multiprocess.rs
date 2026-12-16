@@ -620,3 +620,48 @@ fn parent_death_kills_postmaster() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn tcp_listen_requires_scram() {
+    block_on(async {
+        let base = std::env::temp_dir().join(format!("pgl-mptcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let db = pglite::PGlite::open_multi_process(
+            &base,
+            pglite::MultiProcessOptions {
+                listen_addresses: Some("127.0.0.1".into()),
+                port: Some(port),
+                ..pglite::MultiProcessOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        let uri = db.tcp_connection_uri().unwrap();
+        let mut good = postgres::Client::connect(&uri, postgres::NoTls).unwrap();
+        good.simple_query("SELECT 1").unwrap();
+        drop(good);
+
+        let authority_start = uri.find("://").unwrap() + 3;
+        let authority_end = uri[authority_start..].find('@').unwrap() + authority_start;
+        let password = uri[authority_start..authority_end]
+            .split(':')
+            .nth(1)
+            .unwrap();
+        let wrong = uri.replacen(&format!(":{password}@"), ":wrongpassword@", 1);
+        assert!(
+            postgres::Client::connect(&wrong, postgres::NoTls).is_err(),
+            "wrong password must be rejected over TCP"
+        );
+        let no_password = uri.replacen(&format!(":{password}"), "", 1);
+        assert!(
+            postgres::Client::connect(&no_password, postgres::NoTls).is_err(),
+            "passwordless TCP must be rejected"
+        );
+
+        db.close().await.unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    });
+}

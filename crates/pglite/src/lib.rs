@@ -46,6 +46,7 @@ mod live;
 #[cfg(feature = "multiple-process")]
 mod multiple_process;
 mod orphan;
+mod random;
 #[cfg(feature = "replica")]
 mod replica;
 mod row;
