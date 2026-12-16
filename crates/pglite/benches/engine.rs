@@ -33,7 +33,7 @@ fn db() -> &'static PGlite {
             eprintln!("bench point_query: {:?}", query_time);
 
             let warm = Instant::now();
-            let _ = db.exec("SELECT 1").await.unwrap();
+            db.exec("SELECT 1").await.unwrap();
             eprintln!("bench warm_roundtrip: {:?}", warm.elapsed());
 
             let rss = resident_set_bytes();

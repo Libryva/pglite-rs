@@ -15,7 +15,7 @@ jobs:
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -28,7 +28,7 @@ jobs:
         run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
           key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}
@@ -81,7 +81,7 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -99,7 +99,7 @@ jobs:
         run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
           key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}

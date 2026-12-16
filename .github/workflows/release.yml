@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf input
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -47,7 +47,7 @@ jobs:
 
       - name: Set up MSYS2 (Windows)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: MINGW64
           path-type: inherit
@@ -59,7 +59,7 @@ jobs:
         run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
           key: engine-${{ matrix.target }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}
@@ -163,7 +163,7 @@ jobs:
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
           PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite-rs --target x86_64-pc-windows-gnu --test pg18_engine --test cross_platform_paths --test crud
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: lib-${{ matrix.target }}
           path: stage/
@@ -175,9 +175,9 @@ jobs:
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: lib-*
           path: staged

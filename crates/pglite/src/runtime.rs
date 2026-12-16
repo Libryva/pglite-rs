@@ -285,6 +285,111 @@ pub fn verify_runtime(runtime_dir: Option<&Path>) -> Result<bool, Error> {
     Ok(true)
 }
 
+fn sanitize_entry_path(path: &Path) -> Result<PathBuf, Error> {
+    use std::path::Component;
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(Error::Boot(format!(
+                    "unsafe archive entry path `{}`",
+                    path.display()
+                )))
+            }
+        }
+    }
+    Ok(clean)
+}
+
+fn unpack_validated<R: Read>(reader: R, dest: &Path) -> Result<(), Error> {
+    let mut archive = tar::Archive::new(reader);
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let rel = sanitize_entry_path(&entry.path()?)?;
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let target = dest.join(&rel);
+        let entry_type = entry.header().entry_type();
+        if entry_type.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            if let Ok(mode) = entry.header().mode() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode));
+                }
+                #[cfg(not(unix))]
+                let _ = mode;
+            }
+        } else if entry_type.is_file() {
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut out = File::create(&target)?;
+            std::io::copy(&mut entry, &mut out)?;
+            if let Ok(mode) = entry.header().mode() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(mode));
+                }
+                #[cfg(not(unix))]
+                let _ = mode;
+            }
+        } else if entry_type.is_hard_link() {
+            let link = entry
+                .link_name()?
+                .ok_or_else(|| Error::Boot("hard link entry without target".into()))?;
+            let link_rel = sanitize_entry_path(&link)?;
+            let source = dest.join(&link_rel);
+            if !source.is_file() {
+                return Err(Error::Boot(format!(
+                    "hard link `{}` points at missing `{}`",
+                    rel.display(),
+                    link_rel.display()
+                )));
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::hard_link(&source, &target)?;
+        } else if entry_type.is_symlink() {
+            let link = entry
+                .link_name()?
+                .ok_or_else(|| Error::Boot("symlink entry without target".into()))?;
+            if link.is_absolute()
+                || link
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err(Error::Boot(format!(
+                    "unsafe symlink target `{}` for `{}`",
+                    link.display(),
+                    rel.display()
+                )));
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&link, &target)?;
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(&link, &target)?;
+        } else {
+            return Err(Error::Boot(format!(
+                "unsupported archive entry type {entry_type:?} for `{}`",
+                rel.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn unique_staging(runtime_dir: &Path) -> PathBuf {
     let name = runtime_dir
         .file_name()
@@ -327,8 +432,7 @@ fn extract(runtime_dir: &Path) -> Result<(), Error> {
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)?;
     let result = (|| -> Result<(), Error> {
-        let mut archive = tar::Archive::new(crate::RUNTIME_TAR);
-        archive.unpack(&staging)?;
+        unpack_validated(crate::RUNTIME_TAR, &staging)?;
         write_manifest(&staging, &staging.join(MANIFEST))?;
         std::fs::write(staging.join(MARKER), marker_fingerprint())?;
         match std::fs::rename(&staging, runtime_dir) {
@@ -434,6 +538,72 @@ pub fn cleanup_unused_runtimes(runtime_dir: Option<&Path>) -> Result<usize, Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "pglite-unpack-test-{name}-{}-{}",
+            std::process::id(),
+            STAGING_COUNTER.fetch_add(1, Ordering::SeqCst)
+        ))
+    }
+
+    #[test]
+    fn unpack_validated_accepts_regular_entries() {
+        let dir = scratch_dir("good");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut builder = tar::Builder::new(Vec::new());
+        let data = b"hello";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_path("dir/file.txt").unwrap();
+        header.set_cksum();
+        builder.append(&header, &data[..]).unwrap();
+        let bytes = builder.into_inner().unwrap();
+
+        unpack_validated(&bytes[..], &dir).unwrap();
+        assert_eq!(std::fs::read(dir.join("dir/file.txt")).unwrap(), b"hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unpack_validated_rejects_escapes() {
+        let dir = scratch_dir("evil");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        for evil in ["../escape.txt", "/absolute.txt"] {
+            let mut builder = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.as_gnu_mut().unwrap().name[..evil.len()].copy_from_slice(evil.as_bytes());
+            header.set_cksum();
+            builder.append(&header, &b"evil"[..]).unwrap();
+            let bytes = builder.into_inner().unwrap();
+            assert!(
+                unpack_validated(&bytes[..], &dir).is_err(),
+                "path {evil} must be rejected"
+            );
+        }
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_path("link").unwrap();
+        header.set_link_name("/etc/passwd").unwrap();
+        header.set_cksum();
+        builder.append(&header, std::io::empty()).unwrap();
+        let bytes = builder.into_inner().unwrap();
+        assert!(
+            unpack_validated(&bytes[..], &dir).is_err(),
+            "absolute symlink targets must be rejected"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn extract_verify_and_repair() {
