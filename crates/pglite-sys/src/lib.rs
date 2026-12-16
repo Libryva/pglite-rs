@@ -7,6 +7,8 @@
 //! [`super-pglite-rs`](https://crates.io/crates/super-pglite-rs) crate unless you need the
 //! raw engine entry points.
 
+mod target_support;
+
 use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
 #[allow(unused_imports)]
 use libz_sys as _;
