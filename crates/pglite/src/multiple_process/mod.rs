@@ -43,6 +43,16 @@ pub struct MultiProcessOptions {
     pub locale_provider: LocaleProvider,
     pub listen_addresses: Option<String>,
     pub port: Option<u16>,
+    pub runtime_dir: Option<PathBuf>,
+}
+
+impl MultiProcessOptions {
+    /// Selects where the native runtime is extracted. Overrides the
+    /// `PGLITE_RUNTIME_DIR` environment variable.
+    pub fn with_runtime_dir(mut self, runtime_dir: impl Into<PathBuf>) -> Self {
+        self.runtime_dir = Some(runtime_dir.into());
+        self
+    }
 }
 
 impl Default for MultiProcessOptions {
@@ -59,6 +69,7 @@ impl Default for MultiProcessOptions {
             locale_provider: LocaleProvider::default(),
             listen_addresses: None,
             port: None,
+            runtime_dir: None,
         }
     }
 }
@@ -67,6 +78,7 @@ pub(crate) struct Server {
     child: Mutex<Child>,
     pid: i32,
     _dir_lock: DataDirLock,
+    _runtime_lease: crate::runtime::RuntimeLease,
     pub(crate) sock_dir: PathBuf,
     pub(crate) sock_path: PathBuf,
 }
@@ -78,6 +90,7 @@ impl Server {
         options: &MultiProcessOptions,
         pool_size: usize,
         dir_lock: DataDirLock,
+        runtime_lease: crate::runtime::RuntimeLease,
     ) -> Result<Arc<Server>, Error> {
         let sock_dir = Engine::ram_backed_dir().join(format!(
             "pgl-{}-{}",
@@ -134,6 +147,7 @@ impl Server {
             child: Mutex::new(child),
             pid,
             _dir_lock: dir_lock,
+            _runtime_lease: runtime_lease,
             sock_dir,
             sock_path,
         });
@@ -244,8 +258,8 @@ impl PGlite {
         options: MultiProcessOptions,
     ) -> Result<PGlite, Error> {
         let data_dir = data_dir.as_ref().to_path_buf();
-        let runtime_dir = Engine::runtime_dir();
-        Engine::extract_runtime_to(&runtime_dir)?;
+        let runtime_dir = crate::runtime::resolve_runtime_dir(options.runtime_dir.as_deref());
+        let runtime_lease = crate::runtime::ensure_runtime(&runtime_dir)?;
         let dir_lock = DataDirLock::prepare_and_lock(
             &runtime_dir,
             &data_dir,
@@ -254,7 +268,14 @@ impl PGlite {
         )?;
 
         let pool_size = options.max_connections.max(1);
-        let server = Server::spawn(&runtime_dir, &data_dir, &options, pool_size, dir_lock)?;
+        let server = Server::spawn(
+            &runtime_dir,
+            &data_dir,
+            &options,
+            pool_size,
+            dir_lock,
+            runtime_lease,
+        )?;
         let config = pool::PoolConfig {
             min: options.min_connections.min(pool_size),
             max: pool_size,

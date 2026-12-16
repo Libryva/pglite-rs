@@ -33,6 +33,17 @@ pub struct PGliteOptions {
     pub relaxed_durability: bool,
     pub start_params: Vec<String>,
     pub locale_provider: LocaleProvider,
+    pub runtime_dir: Option<std::path::PathBuf>,
+}
+
+impl PGliteOptions {
+    /// Selects where the native runtime is extracted. Overrides the
+    /// `PGLITE_RUNTIME_DIR` environment variable; the default is a
+    /// version-fingerprinted directory under the system temp dir.
+    pub fn with_runtime_dir(mut self, runtime_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.runtime_dir = Some(runtime_dir.into());
+        self
+    }
 }
 
 impl Default for PGliteOptions {
@@ -43,6 +54,7 @@ impl Default for PGliteOptions {
             relaxed_durability: false,
             start_params: Vec::new(),
             locale_provider: LocaleProvider::default(),
+            runtime_dir: None,
         }
     }
 }

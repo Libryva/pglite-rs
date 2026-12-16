@@ -48,6 +48,7 @@ mod multiple_process;
 #[cfg(feature = "replica")]
 mod replica;
 mod row;
+mod runtime;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 mod transaction;
@@ -64,6 +65,7 @@ pub use replica::{
     CommittedTransaction, Lsn, Replica, ReplicaConfig, RowChange, SslMode, DDL_SIGNAL_PREFIX,
 };
 pub use row::{Column, Row};
+pub use runtime::{cleanup_unused_runtimes, verify_runtime};
 pub use transaction::Transaction;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
