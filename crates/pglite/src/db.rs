@@ -233,6 +233,7 @@ pub struct PGlite {
     gateway: Arc<std::sync::Mutex<Option<crate::socket::SocketGateway>>>,
     #[cfg(feature = "tcp-gateway")]
     tcp_gateway: Arc<std::sync::Mutex<Option<crate::gateway::TcpGateway>>>,
+    pub(crate) statement_cache: Arc<std::sync::Mutex<crate::api::StatementCache>>,
     _temp_dir: Option<Arc<TempDataDir>>,
 }
 
@@ -250,6 +251,7 @@ impl PGlite {
             gateway: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(feature = "tcp-gateway")]
             tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
+            statement_cache: Arc::new(std::sync::Mutex::new(crate::api::StatementCache::new())),
             _temp_dir: None,
         }
     }
@@ -400,6 +402,9 @@ impl PGlite {
                     gateway: Arc::new(std::sync::Mutex::new(None)),
                     #[cfg(feature = "tcp-gateway")]
                     tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
+                    statement_cache: Arc::new(std::sync::Mutex::new(
+                        crate::api::StatementCache::new(),
+                    )),
                     _temp_dir: temp_dir,
                 };
                 db.sweep_live_views().await?;
@@ -705,6 +710,16 @@ impl PGlite {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
+        let (response, columns) = self.query_wire(via, sql, params).await?;
+        crate::api::decode_rows(columns, &response)
+    }
+
+    pub(crate) async fn query_wire(
+        &self,
+        via: Via<'_>,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<(Vec<u8>, Arc<Vec<Column>>), Error> {
         let mut wire = BytesMut::new();
         frontend::parse("", sql, std::iter::empty(), &mut wire)
             .map_err(|e| Error::Protocol(e.to_string()))?;
@@ -750,18 +765,15 @@ impl PGlite {
 
         let response = self.route(via, wire.to_vec()).await?;
         self.process_response(&response)?;
+        Ok((response, Arc::new(columns)))
+    }
 
-        let columns = Arc::new(columns);
-        let mut rows = Vec::new();
-        let mut buf = BytesMut::from(&response[..]);
-        while let Some(message) =
-            Message::parse(&mut buf).map_err(|e| Error::Protocol(e.to_string()))?
-        {
-            if let Message::DataRow(body) = message {
-                rows.push(Row::new(columns.clone(), body)?);
-            }
-        }
-        Ok(rows)
+    pub(crate) fn is_multi_process(&self) -> bool {
+        self.backend.is_multi_process()
+    }
+
+    pub(crate) fn fire_and_forget(&self, wire: Vec<u8>) {
+        self.backend.fire_and_forget(wire);
     }
 
     pub(crate) fn live_triggers(&self) -> &std::sync::Mutex<HashMap<(u32, u32), usize>> {
@@ -925,7 +937,7 @@ impl PGlite {
         }
     }
 
-    fn process_response(&self, response: &[u8]) -> Result<(), Error> {
+    pub(crate) fn process_response(&self, response: &[u8]) -> Result<(), Error> {
         let mut buf = BytesMut::from(response);
         while let Some(message) =
             Message::parse(&mut buf).map_err(|e| Error::Protocol(e.to_string()))?
@@ -960,7 +972,7 @@ impl PGlite {
         Ok(())
     }
 
-    fn parse_describe(response: &[u8]) -> Result<(Vec<Type>, Vec<Column>), Error> {
+    pub(crate) fn parse_describe(response: &[u8]) -> Result<(Vec<Type>, Vec<Column>), Error> {
         let mut param_types = Vec::new();
         let mut columns = Vec::new();
         let mut buf = BytesMut::from(response);

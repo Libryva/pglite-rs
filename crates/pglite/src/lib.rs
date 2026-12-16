@@ -37,6 +37,7 @@
 #[cfg(all(windows, feature = "multiple-process"))]
 compile_error!("the `multiple-process` feature is unix-only (child postmaster over unix sockets)");
 
+mod api;
 mod backup;
 mod db;
 mod engine;
@@ -57,6 +58,7 @@ mod runtime;
 mod socket;
 mod transaction;
 
+pub use api::{DatabaseStats, RowStream};
 pub use backup::{
     physical_backup, physical_restore, read_backup_manifest, verify_backup, BackupManifest,
     ManifestEntry,
