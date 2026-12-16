@@ -51,6 +51,9 @@ db.close().await?;
 - No external server in single-process mode.
 - Async API that does not require a specific runtime.
 - Unix socket URI for SQLx, SeaORM, Diesel, and other Postgres clients.
+- Loopback TCP URI with SCRAM-SHA-256 authentication for clients that
+  cannot use Unix sockets (Windows, containerized tools, libpq-linked
+  ORMs like Diesel).
 - Optional multi-process mode for concurrent sessions.
 - Optional logical-replication consumer.
 
@@ -58,7 +61,8 @@ db.close().await?;
 
 | Feature | Enables |
 | --- | --- |
-| `socket` | Default feature. Adds `PGlite::unix_uri()` on Unix. |
+| `socket` | Default feature. Adds `PGlite::unix_uri()` on Unix (implies `tcp-gateway`). |
+| `tcp-gateway` | Adds `PGlite::tcp_uri()`: loopback TCP listener with SCRAM-SHA-256 auth. |
 | `multiple-process` | Adds `PGlite::open_multi_process()` and `MultiProcessOptions`. |
 | `replica` | Adds logical replication types and `Replica::start()`. |
 | `pgvector` | Bundled pgvector extension. |
@@ -78,7 +82,7 @@ If a transaction is dropped before `commit()` or `rollback()`, it rolls back.
 
 ## ORMs
 
-Use the Unix socket URI:
+Use the Unix socket URI on Unix:
 
 ```rust
 let db = pglite::PGlite::open("./data").await?;
@@ -99,6 +103,21 @@ use pglite::{MultiProcessOptions, PGlite};
 let db = PGlite::open_multi_process("./data", MultiProcessOptions::default()).await?;
 let uri = db.unix_uri().await?;
 ```
+
+Where Unix sockets are unavailable (Windows) or the client is libpq-linked
+(Diesel via `pq-sys`), use the loopback TCP URI instead:
+
+```rust
+let db = pglite::PGlite::open("./data").await?;
+let uri = db.tcp_uri().await?; // postgresql://user:<generated>@127.0.0.1:<port>/db
+```
+
+The listener binds `127.0.0.1` only, authenticates every connection with
+SCRAM-SHA-256 (a random per-gateway password carried in the URI), and admits
+one session at a time. In single-process mode use pool size `1`; other
+clients wait until the current session disconnects. Diesel's `PgConnection`
+links `libpq` (`pq-sys`) at build time, so consumers need libpq available
+(e.g. `libpq-dev` on Linux, the PostgreSQL client library on macOS/Windows).
 
 ## LISTEN / NOTIFY
 

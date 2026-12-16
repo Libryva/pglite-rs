@@ -219,6 +219,8 @@ pub struct PGlite {
     live_triggers: Arc<std::sync::Mutex<HashMap<(u32, u32), usize>>>,
     #[cfg(all(unix, feature = "socket"))]
     gateway: Arc<std::sync::Mutex<Option<crate::socket::SocketGateway>>>,
+    #[cfg(feature = "tcp-gateway")]
+    tcp_gateway: Arc<std::sync::Mutex<Option<crate::gateway::TcpGateway>>>,
     _temp_dir: Option<Arc<TempDataDir>>,
 }
 
@@ -234,6 +236,8 @@ impl PGlite {
             live_triggers: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(all(unix, feature = "socket"))]
             gateway: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(feature = "tcp-gateway")]
+            tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
             _temp_dir: None,
         }
     }
@@ -382,6 +386,8 @@ impl PGlite {
                     live_triggers: Arc::new(std::sync::Mutex::new(HashMap::new())),
                     #[cfg(all(unix, feature = "socket"))]
                     gateway: Arc::new(std::sync::Mutex::new(None)),
+                    #[cfg(feature = "tcp-gateway")]
+                    tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
                     _temp_dir: temp_dir,
                 };
                 db.sweep_live_views().await?;
@@ -572,6 +578,13 @@ impl PGlite {
                 .unwrap_or_else(|e| e.into_inner())
                 .take(),
         );
+        #[cfg(feature = "tcp-gateway")]
+        drop(
+            self.tcp_gateway
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
         let _guard = self.tx_lock.lock().await;
         self.backend.close().await
     }
@@ -596,7 +609,38 @@ impl PGlite {
         Ok(gateway.uri().to_string())
     }
 
-    #[cfg(all(unix, feature = "socket"))]
+    #[cfg(feature = "tcp-gateway")]
+    pub async fn tcp_uri(&self) -> Result<String, Error> {
+        if let Some(gateway) = self
+            .tcp_gateway
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return Ok(gateway.uri().to_string());
+        }
+        let fresh = self.start_tcp_gateway().await?;
+        let mut slot = self.tcp_gateway.lock().unwrap_or_else(|e| e.into_inner());
+        let gateway = slot.get_or_insert(fresh);
+        Ok(gateway.uri().to_string())
+    }
+
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
+    pub(crate) async fn gateway_identity(&self) -> Result<(String, String, String), Error> {
+        let rows = self
+            .query(
+                "SELECT current_setting('server_version'), current_user, current_database()",
+                &[],
+            )
+            .await?;
+        Ok((
+            rows[0].get::<&str>(0)?.to_string(),
+            rows[0].get::<&str>(1)?.to_string(),
+            rows[0].get::<&str>(2)?.to_string(),
+        ))
+    }
+
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
     pub(crate) fn gateway_parts(
         &self,
     ) -> (Backend, Arc<Mutex<()>>, Arc<std::sync::Mutex<ListenerMap>>) {
