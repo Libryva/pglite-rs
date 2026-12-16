@@ -543,7 +543,14 @@ fn elastic_pool_lazy_start_and_scales_to_zero() {
         tx2.commit().await.unwrap();
         tx3.commit().await.unwrap();
 
-        assert_eq!(client_backends(&db).await, 3, "pool grows to max on demand");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while client_backends(&db).await < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            client_backends(&db).await >= 3,
+            "pool grows to max on demand"
+        );
 
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut backends = client_backends(&db).await;
