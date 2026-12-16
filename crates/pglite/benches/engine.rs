@@ -37,10 +37,7 @@ fn db() -> &'static PGlite {
             eprintln!("bench warm_roundtrip: {:?}", warm.elapsed());
 
             let rss = resident_set_bytes();
-            eprintln!(
-                "bench resources: rss={} MiB",
-                rss / (1024 * 1024)
-            );
+            eprintln!("bench resources: rss={} MiB", rss / (1024 * 1024));
             let stats = db.stats().await.unwrap();
             eprintln!(
                 "bench resources: db_size={} KiB tables={} dead={}",
@@ -57,14 +54,19 @@ fn db() -> &'static PGlite {
 async fn insert_rows(db: &PGlite, count: u32) -> Duration {
     let started = Instant::now();
     let tx = db.transaction().await.unwrap();
-    tx.exec("CREATE TABLE IF NOT EXISTS insert_bench (n INT)").await.unwrap();
+    tx.exec("CREATE TABLE IF NOT EXISTS insert_bench (n INT)")
+        .await
+        .unwrap();
     for start in (0..count).step_by(1000) {
         let values: Vec<String> = (start..(start + 1000).min(count))
             .map(|i| format!("({i})"))
             .collect();
-        tx.exec(&format!("INSERT INTO insert_bench (n) VALUES {}", values.join(",")))
-            .await
-            .unwrap();
+        tx.exec(&format!(
+            "INSERT INTO insert_bench (n) VALUES {}",
+            values.join(",")
+        ))
+        .await
+        .unwrap();
     }
     tx.commit().await.unwrap();
     let elapsed = started.elapsed();
@@ -139,7 +141,9 @@ fn point_query_cached(c: &mut Criterion) {
 fn vector_knn(c: &mut Criterion) {
     let db = db();
     block_on(async {
-        db.exec("CREATE EXTENSION IF NOT EXISTS vector").await.unwrap();
+        db.exec("CREATE EXTENSION IF NOT EXISTS vector")
+            .await
+            .unwrap();
         db.exec("CREATE TABLE vectors (embedding vector(3))")
             .await
             .unwrap();
