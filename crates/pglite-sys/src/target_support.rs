@@ -58,20 +58,18 @@ mod tests {
             ("linux", "aarch64", "gnu", ""),
             ("windows", "x86_64", "gnu", ""),
         ] {
-            assert!(supported_target(os, arch, env, abi), "{os}-{arch}-{env}-{abi}");
+            assert!(
+                supported_target(os, arch, env, abi),
+                "{os}-{arch}-{env}-{abi}"
+            );
         }
     }
 
     #[test]
     fn msvc_is_rejected_with_the_gnu_instruction() {
         assert!(!supported_target("windows", "x86_64", "msvc", ""));
-        let message = unsupported_target_message(
-            "windows",
-            "msvc",
-            "",
-            "x86_64-pc-windows-msvc",
-        )
-        .expect("msvc must have an explicit message");
+        let message = unsupported_target_message("windows", "msvc", "", "x86_64-pc-windows-msvc")
+            .expect("msvc must have an explicit message");
         assert!(message.contains("does not support Windows MSVC"));
         assert!(message.contains("x86_64-pc-windows-gnu"));
     }
@@ -79,20 +77,15 @@ mod tests {
     #[test]
     fn gnullvm_is_tier2_and_musl_is_rejected() {
         assert!(!supported_target("windows", "x86_64", "gnu", "llvm"));
-        let gnullvm = unsupported_target_message(
-            "windows",
-            "gnu",
-            "llvm",
-            "x86_64-pc-windows-gnullvm",
-        )
-        .expect("gnullvm must have an explicit message");
+        let gnullvm =
+            unsupported_target_message("windows", "gnu", "llvm", "x86_64-pc-windows-gnullvm")
+                .expect("gnullvm must have an explicit message");
         assert!(gnullvm.contains("Tier 2"));
         assert!(gnullvm.contains("PGLITE_ALLOW_UNSUPPORTED_TARGET=1"));
 
         assert!(!supported_target("linux", "x86_64", "musl", ""));
-        let musl =
-            unsupported_target_message("linux", "musl", "", "x86_64-unknown-linux-musl")
-                .expect("musl must have an explicit message");
+        let musl = unsupported_target_message("linux", "musl", "", "x86_64-unknown-linux-musl")
+            .expect("musl must have an explicit message");
         assert!(musl.contains("Linux musl"));
         assert!(musl.contains("x86_64-unknown-linux-gnu"));
     }
@@ -109,6 +102,6 @@ mod tests {
     #[test]
     fn armv7_windows_is_rejected() {
         assert!(!supported_target("windows", "x86", "gnu", ""));
-              assert!(unsupported_target_message("windows", "gnu", "", "i686-pc-windows-gnu").is_none());
+        assert!(unsupported_target_message("windows", "gnu", "", "i686-pc-windows-gnu").is_none());
     }
 }
