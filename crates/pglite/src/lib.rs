@@ -44,6 +44,7 @@ mod error;
 #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
 mod gateway;
 mod live;
+mod migration;
 #[cfg(feature = "multiple-process")]
 mod multiple_process;
 mod orphan;
@@ -64,6 +65,9 @@ pub use db::{LocaleProvider, PGlite, PGliteOptions};
 pub use engine::EngineState;
 pub use error::Error;
 pub use live::LiveQuery;
+pub use migration::{
+    logical_export, logical_restore, migrate_pg17_to_18, MigrationOptions, MigrationReport,
+};
 #[cfg(feature = "multiple-process")]
 pub use multiple_process::MultiProcessOptions;
 pub use orphan::reap_orphaned_postmasters;
