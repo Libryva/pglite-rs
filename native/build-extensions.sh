@@ -8,11 +8,20 @@ PREFIX="$OUT/install"
 PG_CONFIG="$PREFIX/bin/pg_config"
 TARGET="${TARGET:-$(rustc -vV 2>/dev/null | sed -n 's/host: //p')}"
 
+STATIC_EXT=0
+if [ "${1:-}" = "--static" ]; then
+  STATIC_EXT=1
+  shift
+fi
+
 if [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
   OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
   export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
   EXT_CPPFLAGS="-I$OPENSSL_PREFIX/include"
   EXT_LDFLAGS="-L$OPENSSL_PREFIX/lib"
+elif [ -d /mingw64/include/openssl ]; then
+  EXT_CPPFLAGS="-I/mingw64/include"
+  EXT_LDFLAGS="-L/mingw64/lib"
 else
   EXT_CPPFLAGS=""
   EXT_LDFLAGS=""
@@ -30,7 +39,7 @@ build_ext() {
     extra_ldflags_sl="$EXT_LDFLAGS -lcrypto"
   fi
 
-  make -C "$dir" clean >/dev/null 2>&1 || true
+  make -C "$dir" clean USE_PGXS=1 PG_CONFIG="$PG_CONFIG" >/dev/null 2>&1 || true
   make -C "$dir" USE_PGXS=1 PG_CONFIG="$PG_CONFIG" \
     PG_CPPFLAGS="$EXT_CPPFLAGS" LDFLAGS_SL="$extra_ldflags_sl" -j
   make -C "$dir" USE_PGXS=1 PG_CONFIG="$PG_CONFIG" \
@@ -44,18 +53,49 @@ build_ext() {
   ls -lh "$OUT/pglite-ext-$name-$TARGET.tar.gz"
 }
 
+build_ext_static() {
+  name="$1"
+  dir="$2"
+  prefix="$3"
+
+  extra_ldflags_sl=""
+  if [ "$name" = "pgcrypto" ]; then
+    extra_ldflags_sl="$EXT_LDFLAGS -lcrypto"
+  fi
+
+  make -C "$dir" clean USE_PGXS=1 PG_CONFIG="$PG_CONFIG" >/dev/null 2>&1 || true
+  make -C "$dir" USE_PGXS=1 PG_CONFIG="$PG_CONFIG" \
+    PG_CPPFLAGS="$EXT_CPPFLAGS -DPg_magic_func=${prefix}_Pg_magic_func -D_PG_init=${prefix}_PG_init" \
+    LDFLAGS_SL="$extra_ldflags_sl" -j
+}
+
 for name in "$@"; do
+  dir=""
+  prefix="$name"
   case "$name" in
     pgcrypto)
-      build_ext pgcrypto "$SRC/contrib/pgcrypto"
+      dir="$SRC/contrib/pgcrypto"
       ;;
     pgvector)
       git -C "$SRC" submodule update --init pglite/other_extensions/vector
-      build_ext pgvector "$SRC/pglite/other_extensions/vector"
+      dir="$SRC/pglite/other_extensions/vector"
+      prefix="vector"
+      ;;
+    pg_trgm)
+      dir="$SRC/contrib/pg_trgm"
+      ;;
+    unaccent)
+      dir="$SRC/contrib/unaccent"
       ;;
     *)
       echo "unknown extension: $name" >&2
       exit 1
       ;;
   esac
+
+  if [ "$STATIC_EXT" = 1 ]; then
+    build_ext_static "$name" "$dir" "$prefix"
+  else
+    build_ext "$name" "$dir"
+  fi
 done

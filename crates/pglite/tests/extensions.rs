@@ -1,4 +1,9 @@
-#![cfg(any(feature = "pgcrypto", feature = "pgvector"))]
+#![cfg(any(
+    feature = "pgcrypto",
+    feature = "pgvector",
+    feature = "pg_trgm",
+    feature = "unaccent"
+))]
 
 use futures::executor::block_on;
 use pglite::PGlite;
@@ -38,6 +43,26 @@ fn extensions_load_and_run() {
                 .await
                 .unwrap();
             assert_eq!(rows[0].get::<&str>(0).unwrap(), "[1,2,3]");
+        }
+
+        #[cfg(feature = "pg_trgm")]
+        {
+            db.exec("CREATE EXTENSION pg_trgm").await.unwrap();
+            let rows = db
+                .query("SELECT similarity('hello', 'hello') = 1", &[])
+                .await
+                .unwrap();
+            assert!(rows[0].get::<bool>(0).unwrap());
+        }
+
+        #[cfg(feature = "unaccent")]
+        {
+            db.exec("CREATE EXTENSION unaccent").await.unwrap();
+            let rows = db
+                .query("SELECT unaccent('café') = 'cafe'", &[])
+                .await
+                .unwrap();
+            assert!(rows[0].get::<bool>(0).unwrap());
         }
 
         db.close().await.unwrap();
