@@ -7,12 +7,15 @@
 //! server is gone the connection leaves the rotation. Acquire waits are bounded by a
 //! 30s timeout surfacing [`Error::PoolExhausted`](crate::Error).
 //!
-//! Orphan caveat: if the host process is SIGKILLed, the child postmaster's process
-//! group receives no signal; the next `open_multi_process` on the same data dir relies
-//! on Postgres' stale `postmaster.pid` handling, and abandoned socket dirs under the
-//! OS temp dir persist until the OS cleans them.
+//! Parent-death protection: on Linux the postmaster gets `PR_SET_PDEATHSIG`; on
+//! macOS a forked supervisor holds a pipe whose write end lives in the host
+//! process and kills the postmaster's process group if the host dies. Postmasters
+//! stranded by older hosts or SIGKILL races are reclaimed by
+//! [`reap_orphaned_postmasters`](crate::reap_orphaned_postmasters); abandoned
+//! socket dirs under the OS temp dir persist until the OS cleans them.
 
 pub(crate) mod notify;
+mod parent_death;
 pub(crate) mod pool;
 
 use std::os::unix::fs::PermissionsExt;
@@ -79,6 +82,7 @@ pub(crate) struct Server {
     pid: i32,
     _dir_lock: DataDirLock,
     _runtime_lease: crate::runtime::RuntimeLease,
+    _parent_death: parent_death::ParentDeathGuard,
     pub(crate) sock_dir: PathBuf,
     pub(crate) sock_path: PathBuf,
 }
@@ -138,16 +142,20 @@ impl Server {
         let log = std::fs::File::create(sock_dir.with_extension("log"))?;
         cmd.stdout(Stdio::null()).stderr(log);
         cmd.process_group(0);
+        parent_death::arm_pdeathsig(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| Error::PostmasterStart(e.to_string()))?;
         let pid = child.id() as i32;
+        let parent_death = parent_death::ParentDeathGuard::arm(data_dir, pid)
+            .map_err(|e| Error::PostmasterStart(e.to_string()))?;
 
         let server = Arc::new(Server {
             child: Mutex::new(child),
             pid,
             _dir_lock: dir_lock,
             _runtime_lease: runtime_lease,
+            _parent_death: parent_death,
             sock_dir,
             sock_path,
         });
