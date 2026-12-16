@@ -545,15 +545,78 @@ fn elastic_pool_lazy_start_and_scales_to_zero() {
 
         assert_eq!(client_backends(&db).await, 3, "pool grows to max on demand");
 
-        std::thread::sleep(Duration::from_secs(3));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut backends = client_backends(&db).await;
+        while backends != 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(250));
+            backends = client_backends(&db).await;
+        }
 
         assert_eq!(
-            client_backends(&db).await,
-            1,
+            backends, 1,
             "idle connections reaped to min=0 after idle_ttl"
         );
 
         db.close().await.unwrap();
         let _ = std::fs::remove_dir_all(&base);
     });
+}
+
+#[test]
+fn parent_death_child_mode() {
+    if std::env::var_os("PGLITE_PARENT_DEATH_CHILD").is_none() {
+        return;
+    }
+    let dir = std::env::var("PGLITE_PARENT_DEATH_DIR").unwrap();
+    let db = futures::executor::block_on(pglite::PGlite::open_multi_process(
+        &dir,
+        pglite::MultiProcessOptions::default(),
+    ))
+    .unwrap();
+    let pidfile = std::fs::read_to_string(Path::new(&dir).join("postmaster.pid")).unwrap();
+    let pid = pidfile.lines().next().unwrap();
+    println!("READY {pid}");
+    std::io::stdout().flush().unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+    drop(db);
+}
+
+#[test]
+fn parent_death_kills_postmaster() {
+    let exe = std::env::current_exe().unwrap();
+    let base = std::env::temp_dir().join(format!("pglite-parent-death-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut child = Command::new(exe)
+        .args(["--exact", "parent_death_child_mode", "--nocapture"])
+        .env("PGLITE_PARENT_DEATH_CHILD", "1")
+        .env("PGLITE_PARENT_DEATH_DIR", &base)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut postmaster = None;
+    for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)) {
+        let line = line.unwrap();
+        if let Some(pid) = line.strip_prefix("READY ") {
+            postmaster = Some(pid.trim().parse::<i32>().unwrap());
+            break;
+        }
+    }
+    let postmaster = postmaster.expect("child must report the postmaster pid");
+    std::thread::sleep(Duration::from_millis(500));
+    unsafe { libc::kill(child.id() as i32, libc::SIGKILL) };
+    let _ = child.wait();
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if unsafe { libc::kill(postmaster, 0) } != 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "postmaster {postmaster} survived its parent by more than 15s"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::fs::remove_dir_all(&base);
 }

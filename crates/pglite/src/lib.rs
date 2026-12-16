@@ -45,6 +45,7 @@ mod gateway;
 mod live;
 #[cfg(feature = "multiple-process")]
 mod multiple_process;
+mod orphan;
 #[cfg(feature = "replica")]
 mod replica;
 mod row;
@@ -59,6 +60,7 @@ pub use error::Error;
 pub use live::LiveQuery;
 #[cfg(feature = "multiple-process")]
 pub use multiple_process::MultiProcessOptions;
+pub use orphan::reap_orphaned_postmasters;
 pub use postgres_types::{FromSql, ToSql};
 #[cfg(feature = "replica")]
 pub use replica::{
