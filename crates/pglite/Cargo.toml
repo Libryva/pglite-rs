@@ -23,7 +23,7 @@ postgres-protocol = "0.6"
 postgres-types = "0.2"
 base64 = { version = "0.22", optional = true }
 hmac = { version = "0.12", optional = true }
-sha2 = { version = "0.10", optional = true }
+sha2 = "0.10"
 diesel = { version = "2", features = ["postgres"], optional = true }
 diesel-async = { version = "0.6", features = ["postgres", "tokio"], optional = true }
 diesel_migrations = { version = "2.2", features = ["postgres"], optional = true }
@@ -46,7 +46,7 @@ postgres = "0.19"
 default = ["socket"]
 multiple-process = []
 socket = ["tcp-gateway"]
-tcp-gateway = ["dep:base64", "dep:hmac", "dep:sha2"]
+tcp-gateway = ["dep:base64", "dep:hmac"]
 gateway-tests = [
     "tcp-gateway",
     "dep:diesel",

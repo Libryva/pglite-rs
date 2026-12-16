@@ -257,6 +257,7 @@ pub(crate) struct Engine {
     env_backup: EnvBackup,
     entered_native: bool,
     dir_lock: Option<DataDirLock>,
+    runtime_lease: Option<crate::runtime::RuntimeLease>,
 }
 
 pub(crate) struct DataDirLock {
@@ -362,7 +363,7 @@ impl Drop for ScopedInitLock {
 }
 
 #[cfg(unix)]
-fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
+pub(crate) fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
     use std::os::unix::io::AsRawFd;
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if rc == 0 {
@@ -378,14 +379,14 @@ fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
 }
 
 #[cfg(unix)]
-fn unlock_exclusive(file: &File) -> std::io::Result<()> {
+pub(crate) fn unlock_exclusive(file: &File) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
     unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
     Ok(())
 }
 
 #[cfg(windows)]
-fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
+pub(crate) fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
     use std::os::windows::io::AsRawHandle;
     #[repr(C)]
     struct Overlapped {
@@ -439,7 +440,7 @@ fn try_lock_exclusive(file: &File) -> std::io::Result<bool> {
 }
 
 #[cfg(windows)]
-fn unlock_exclusive(file: &File) -> std::io::Result<()> {
+pub(crate) fn unlock_exclusive(file: &File) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     #[link(name = "kernel32")]
     extern "system" {
@@ -474,9 +475,11 @@ impl Engine {
         let handle = std::thread::Builder::new()
             .name("pglite-engine".into())
             .spawn(move || {
+                let runtime_dir =
+                    crate::runtime::resolve_runtime_dir(options.runtime_dir.as_deref());
                 let mut engine = Engine {
                     data_dir,
-                    runtime_dir: Self::runtime_dir(),
+                    runtime_dir,
                     options,
                     lifecycle: lifecycle.clone(),
                     boot_strings: Vec::new(),
@@ -484,6 +487,7 @@ impl Engine {
                     env_backup: EnvBackup::capture(),
                     entered_native: false,
                     dir_lock: None,
+                    runtime_lease: None,
                 };
                 match engine.boot() {
                     Ok(()) => {
@@ -516,18 +520,6 @@ impl Engine {
         })
     }
 
-    pub(crate) fn runtime_dir() -> PathBuf {
-        std::env::var("PGLITE_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::env::temp_dir().join(format!(
-                    "pglite-rs-runtime-{}-{:x}",
-                    env!("CARGO_PKG_VERSION"),
-                    Self::runtime_fingerprint()
-                ))
-            })
-    }
-
     #[cfg(all(unix, any(feature = "multiple-process", feature = "socket")))]
     pub(crate) fn ram_backed_dir() -> PathBuf {
         if cfg!(target_os = "linux") {
@@ -544,7 +536,7 @@ impl Engine {
         std::env::temp_dir()
     }
 
-    fn runtime_fingerprint() -> u64 {
+    pub(crate) fn runtime_fingerprint() -> u64 {
         let mut hash: u64 = 0xcbf29ce484222325;
         for chunk in crate::RUNTIME_TAR.chunks(8) {
             let mut word = [0u8; 8];
@@ -676,7 +668,7 @@ impl Engine {
     }
 
     fn boot(&mut self) -> Result<(), Error> {
-        self.extract_runtime()?;
+        self.runtime_lease = Some(crate::runtime::ensure_runtime(&self.runtime_dir)?);
         self.dir_lock = Some(DataDirLock::prepare_and_lock(
             &self.runtime_dir,
             &self.data_dir,
@@ -844,60 +836,6 @@ impl Engine {
         pkt.extend_from_slice(&196608u32.to_be_bytes());
         pkt.extend_from_slice(&params);
         pkt
-    }
-
-    fn extract_runtime(&self) -> Result<(), Error> {
-        Self::extract_runtime_to(&self.runtime_dir)
-    }
-
-    pub(crate) fn extract_runtime_to(runtime_dir: &Path) -> Result<(), Error> {
-        let initdb_rel = format!("bin/initdb{}", std::env::consts::EXE_SUFFIX);
-        let postgres_rel = format!("bin/postgres{}", std::env::consts::EXE_SUFFIX);
-        if runtime_dir.join(".extracted").exists()
-            && runtime_dir.join(&initdb_rel).is_file()
-            && runtime_dir.join(&postgres_rel).is_file()
-        {
-            return Ok(());
-        }
-        let name = runtime_dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "pglite-runtime".to_string());
-        let staging = runtime_dir.with_file_name(format!("{name}.staging-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&staging);
-        std::fs::create_dir_all(&staging)?;
-        let mut archive = tar::Archive::new(crate::RUNTIME_TAR);
-        archive.unpack(&staging)?;
-        std::fs::write(staging.join(".extracted"), b"")?;
-        let mut renamed = false;
-        for attempt in 0..5 {
-            match std::fs::rename(&staging, runtime_dir) {
-                Ok(()) => {
-                    renamed = true;
-                    break;
-                }
-                Err(err)
-                    if cfg!(windows)
-                        && err.kind() == std::io::ErrorKind::PermissionDenied
-                        && attempt < 4 =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(40));
-                }
-                Err(_) => break,
-            }
-        }
-        if !renamed {
-            let _ = std::fs::remove_dir_all(&staging);
-            if !(runtime_dir.join(".extracted").exists()
-                && runtime_dir.join(&initdb_rel).is_file()
-                && runtime_dir.join(&postgres_rel).is_file())
-            {
-                return Err(Error::Boot(
-                    "runtime extraction race lost and target invalid".into(),
-                ));
-            }
-        }
-        Ok(())
     }
 
     pub(crate) fn validate_data_dir_version(data_dir: &Path) -> Result<(), Error> {

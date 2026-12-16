@@ -70,6 +70,22 @@ db.close().await?;
 | `icu` | ICU locale provider. |
 | `full` | Enables all optional features. |
 
+## Runtime management
+
+The native runtime is extracted once per version into a fingerprinted
+directory (system temp dir by default) and shared by every process. Choose
+a location with `PGliteOptions::with_runtime_dir` (or `PGLITE_RUNTIME_DIR`),
+and manage extracted copies explicitly:
+
+```rust
+let valid = pglite::verify_runtime(None)?;          // full manifest verification
+let removed = pglite::cleanup_unused_runtimes(None)?; // skips in-use runtimes
+```
+
+Extraction is cross-process locked, staged uniquely, promoted atomically,
+recorded in a cryptographic manifest, and self-repairs a corrupted runtime
+on the next open.
+
 ## Transactions
 
 ```rust
