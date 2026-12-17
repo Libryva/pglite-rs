@@ -248,7 +248,8 @@ pub fn physical_backup(
         .truncate(false)
         .read(true)
         .write(true)
-        .open(data_dir.join(".pglite.lock"))?;
+        .open(data_dir.join(".pglite.lock"))
+        .map_err(|e| Error::Boot(format!("backup: cannot open the data-dir lock: {e}")))?;
     if !try_lock_exclusive(&lock_file)? {
         return Err(Error::DatabaseOwnership(format!(
             "database directory `{}` is in use; close the engine before backing it up",
@@ -277,7 +278,8 @@ pub fn physical_backup(
     std::fs::create_dir_all(&staging)?;
     let result = (|| -> Result<BackupManifest, Error> {
         let mut entries = Vec::new();
-        copy_tree(data_dir, Path::new(""), &staging, &mut entries)?;
+        copy_tree(data_dir, Path::new(""), &staging, &mut entries)
+            .map_err(|e| Error::Boot(format!("backup: copying the data directory failed: {e}")))?;
         let manifest = BackupManifest {
             format_version: FORMAT_VERSION,
             pg_version,
@@ -294,7 +296,9 @@ pub fn physical_backup(
         };
         let mut file = File::create(staging.join(MANIFEST_FILE))?;
         file.write_all(manifest.render().as_bytes())?;
-        std::fs::rename(&staging, dest)?;
+        drop(file);
+        std::fs::rename(&staging, dest)
+            .map_err(|e| Error::Boot(format!("backup: promoting the snapshot failed: {e}")))?;
         Ok(manifest)
     })();
     if result.is_err() {
