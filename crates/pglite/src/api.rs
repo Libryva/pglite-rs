@@ -283,9 +283,9 @@ impl PGlite {
         let rows = self
             .query(
                 "SELECT pg_database_size(current_database())::bigint,
-                        (SELECT count(*) FROM pg_stat_user_tables),
-                        (SELECT coalesce(sum(n_dead_tup), 0) FROM pg_stat_user_tables),
-                        (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend')",
+                        (SELECT count(*)::bigint FROM pg_stat_user_tables),
+                        (SELECT coalesce(sum(n_dead_tup), 0)::bigint FROM pg_stat_user_tables),
+                        (SELECT count(*)::bigint FROM pg_stat_activity WHERE backend_type = 'client backend')",
                 &[],
             )
             .await?;

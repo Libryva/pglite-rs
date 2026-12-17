@@ -363,9 +363,14 @@ fn unpack_validated<R: Read>(reader: R, dest: &Path) -> Result<(), Error> {
                 .link_name()?
                 .ok_or_else(|| Error::Boot("symlink entry without target".into()))?;
             if link.is_absolute()
-                || link
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                || link.components().any(|c| {
+                    matches!(
+                        c,
+                        std::path::Component::ParentDir
+                            | std::path::Component::RootDir
+                            | std::path::Component::Prefix(_)
+                    )
+                })
             {
                 return Err(Error::Boot(format!(
                     "unsafe symlink target `{}` for `{}`",

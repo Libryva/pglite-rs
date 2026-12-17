@@ -88,6 +88,8 @@ fn main() {
             println!("cargo:rustc-link-lib=ws2_32");
             println!("cargo:rustc-link-lib=secur32");
             println!("cargo:rustc-link-lib=advapi32");
+            println!("cargo:rustc-link-lib=crypt32");
+            println!("cargo:rustc-link-lib=bcrypt");
         }
         _ => {
             println!("cargo:rustc-link-arg=-Wl,--export-dynamic");

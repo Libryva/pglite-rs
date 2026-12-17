@@ -135,7 +135,7 @@ if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
     "pg_trgm:$SRC/contrib/pg_trgm" \
     "unaccent:$SRC/contrib/unaccent"
   "$CC" -O2 -fPIC -c "$OUT/pglite_static_ext_generated.c" -o "$OUT/pglite_static_ext_generated.o"
-  STATIC_EXT_OBJS="$(find "$SRC/contrib/pgcrypto" "$SRC/pglite/other_extensions/vector" "$SRC/contrib/pg_trgm" "$SRC/contrib/unaccent" -name '*.o' | sort)"
+  STATIC_EXT_OBJS="$(find "$SRC/contrib/pgcrypto" "$SRC/pglite/other_extensions/vector" "$SRC/contrib/pg_trgm" "$SRC/contrib/unaccent" -name '*.o' ! -name 'win32ver.o' | sort)"
   STATIC_EXT_ARCHIVE_OBJS="$OUT/pglite_static_ext_generated.o $STATIC_EXT_OBJS"
 fi
 
@@ -156,7 +156,10 @@ else
     echo "addmod ../pglitec.o"; echo "addmod ../pglite_native.o"; echo "addmod ../pglite_reset.o"
     echo "addmod ../pglite_static_ext.o"
     for o in ../static_plpgsql/*.o; do echo "addmod $o"; done
-    for o in $STATIC_EXT_ARCHIVE_OBJS; do echo "addmod $o"; done
+    for o in $STATIC_EXT_ARCHIVE_OBJS; do
+      if command -v cygpath >/dev/null 2>&1; then o="$(cygpath -m "$o")"; fi
+      echo "addmod $o"
+    done
     if [ -n "$OPENSSL_STATIC" ]; then
       if command -v cygpath >/dev/null 2>&1; then OPENSSL_STATIC="$(cygpath -m "$OPENSSL_STATIC")"; fi
       echo "addlib $OPENSSL_STATIC"

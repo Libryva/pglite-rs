@@ -912,7 +912,7 @@ impl PGlite {
         self.backend.roundtrip(wire).await
     }
 
-    #[cfg(all(unix, feature = "socket"))]
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
     pub(crate) fn dispatch_notifications_to(
         listeners: &std::sync::Mutex<ListenerMap>,
         response: &[u8],
