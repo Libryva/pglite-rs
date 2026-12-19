@@ -1,18 +1,13 @@
---- a/src/backend/storage/ipc/latch.c
-+++ b/src/backend/storage/ipc/latch.c
-@@ -1400,8 +1400,21 @@
+diff --git a/src/backend/storage/ipc/waiteventset.c b/src/backend/storage/ipc/waiteventset.c
+index b0746521ae..5ec72f296d 100644
+--- a/src/backend/storage/ipc/waiteventset.c
++++ b/src/backend/storage/ipc/waiteventset.c
+@@ -1014,8 +1014,14 @@ WaitEventAdjustWin32(WaitEventSet *set, WaitEvent *event)
  					 WSAGetLastError());
  		}
  		if (WSAEventSelect(event->fd, *handle, flags) != 0)
 +		{
 +#ifdef __PGLITE__
-+
-+			/*
-+			 * PGlite routes client IO through in-memory callbacks; the
-+			 * "socket" is a fake descriptor with no OS readiness events.
-+			 * The recv/send shims never return EWOULDBLOCK, so this event
-+			 * is never waited on; leave it unsignaled.
-+			 */
 +			if (WSAGetLastError() == WSAENOTSOCK)
 +				return;
 +#endif

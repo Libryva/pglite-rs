@@ -31,7 +31,8 @@ void clear_setitimer(void);
 int pgl_backend_main(int argc, char **argv);
 
 struct Port *pgl_getMyProcPort(void);
-int ProcessStartupPacket(struct Port *port, bool ssl_done, bool gss_done);
+int pgl_process_startup_packet(struct Port *port, bool ssl_done, bool gss_done);
+int ProcessStartupPacket(struct Port *port, bool ssl_done, bool gss_done, void *cancel_req);
 void pgl_sendConnData(void);
 
 void PostgresMainLoopOnce(void);

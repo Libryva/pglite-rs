@@ -1,13 +1,15 @@
+diff --git a/src/backend/access/transam/xlog.c b/src/backend/access/transam/xlog.c
+index fd3b160006..65a369775d 100644
 --- a/src/backend/access/transam/xlog.c
 +++ b/src/backend/access/transam/xlog.c
-@@ -2527,14 +2527,26 @@
+@@ -2495,14 +2495,26 @@ XLogWrite(XLogwrtRqst WriteRqst, TimeLineID tli, bool flexible)
  				 * like a checkpoint is needed, forcibly update RedoRecPtr and
  				 * recheck.
  				 */
--#ifndef __PGLITE__				
+-#ifndef __PGLITE__					
 +#ifdef __PGLITE__
 +				{
-+					extern int	is_pglite_active;
++					extern volatile int is_pglite_active;
 +
 +					if (!is_pglite_active && IsUnderPostmaster &&
 +						XLogCheckpointNeeded(openLogSegNo))
@@ -29,15 +31,17 @@
  			}
  		}
  
+diff --git a/src/backend/postmaster/checkpointer.c b/src/backend/postmaster/checkpointer.c
+index 57ace9913d..00d152c7b5 100644
 --- a/src/backend/postmaster/checkpointer.c
 +++ b/src/backend/postmaster/checkpointer.c
-@@ -947,7 +947,11 @@
+@@ -1009,7 +1009,11 @@ RequestCheckpoint(int flags)
  	/*
  	 * If in a standalone backend, just do it ourselves.
  	 */
--#ifndef __PGLITE__
+-#ifndef __PGLITE__	
 +#ifdef __PGLITE__
-+	extern int	is_pglite_active;
++	extern volatile int is_pglite_active;
 +
 +	if (is_pglite_active || !IsPostmasterEnvironment)
 +#else

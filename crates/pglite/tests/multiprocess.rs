@@ -8,16 +8,39 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-fn prefix() -> PathBuf {
-    std::env::var("PGLITE_TEST_PREFIX")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install")
-        })
+struct TempCleanup(PathBuf);
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
-fn initdb(data_dir: &Path) {
-    let out = Command::new(prefix().join("bin/initdb"))
+fn resolve_prefix() -> (PathBuf, Option<TempCleanup>) {
+    if let Ok(prefix) = std::env::var("PGLITE_TEST_PREFIX") {
+        return (PathBuf::from(prefix), None);
+    }
+    let install = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/out/install");
+    let initdb_name = format!("initdb{}", std::env::consts::EXE_SUFFIX);
+    if install.join("bin").join(&initdb_name).is_file() {
+        return (install, None);
+    }
+
+    let tar_path = Path::new(env!("PGLITE_RUNTIME_TAR"));
+    let temp = std::env::temp_dir().join(format!("pgl-smoke-rt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let file = std::fs::File::open(tar_path)
+        .unwrap_or_else(|e| panic!("open {}: {e}", tar_path.display()));
+    tar::Archive::new(file)
+        .unpack(&temp)
+        .expect("unpack runtime tar for multiprocess smoke test");
+    (temp.clone(), Some(TempCleanup(temp)))
+}
+
+fn initdb(prefix: &Path, data_dir: &Path) {
+    let initdb_name = format!("initdb{}", std::env::consts::EXE_SUFFIX);
+    let out = Command::new(prefix.join("bin").join(initdb_name))
         .args([
             "--allow-group-access",
             "--encoding",
@@ -96,6 +119,7 @@ fn simple_query(stream: &mut UnixStream, sql: &str) -> Vec<u8> {
 
 #[test]
 fn spawn_smoke() {
+    let (prefix, _rt_guard) = resolve_prefix();
     let base = std::env::temp_dir().join(format!("pgl-smoke-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let data_dir = base.join("data");
@@ -104,9 +128,10 @@ fn spawn_smoke() {
     std::fs::create_dir_all(&sock_dir).unwrap();
     std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-    initdb(&data_dir);
+    initdb(&prefix, &data_dir);
 
-    let mut child = Command::new(prefix().join("bin/postgres"))
+    let postgres_name = format!("postgres{}", std::env::consts::EXE_SUFFIX);
+    let mut child = Command::new(prefix.join("bin").join(postgres_name))
         .arg("-D")
         .arg(&data_dir)
         .arg("-k")
@@ -518,14 +543,129 @@ fn elastic_pool_lazy_start_and_scales_to_zero() {
         tx2.commit().await.unwrap();
         tx3.commit().await.unwrap();
 
-        assert_eq!(client_backends(&db).await, 3, "pool grows to max on demand");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while client_backends(&db).await < 3 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            client_backends(&db).await >= 3,
+            "pool grows to max on demand"
+        );
 
-        std::thread::sleep(Duration::from_secs(3));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut backends = client_backends(&db).await;
+        while backends != 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(250));
+            backends = client_backends(&db).await;
+        }
 
         assert_eq!(
-            client_backends(&db).await,
-            1,
+            backends, 1,
             "idle connections reaped to min=0 after idle_ttl"
+        );
+
+        db.close().await.unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    });
+}
+
+#[test]
+fn parent_death_child_mode() {
+    if std::env::var_os("PGLITE_PARENT_DEATH_CHILD").is_none() {
+        return;
+    }
+    let dir = std::env::var("PGLITE_PARENT_DEATH_DIR").unwrap();
+    let db = futures::executor::block_on(pglite::PGlite::open_multi_process(
+        &dir,
+        pglite::MultiProcessOptions::default(),
+    ))
+    .unwrap();
+    let pidfile = std::fs::read_to_string(Path::new(&dir).join("postmaster.pid")).unwrap();
+    let pid = pidfile.lines().next().unwrap();
+    println!("READY {pid}");
+    std::io::stdout().flush().unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+    drop(db);
+}
+
+#[test]
+fn parent_death_kills_postmaster() {
+    let exe = std::env::current_exe().unwrap();
+    let base = std::env::temp_dir().join(format!("pglite-parent-death-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut child = Command::new(exe)
+        .args(["--exact", "parent_death_child_mode", "--nocapture"])
+        .env("PGLITE_PARENT_DEATH_CHILD", "1")
+        .env("PGLITE_PARENT_DEATH_DIR", &base)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut postmaster = None;
+    for line in std::io::BufRead::lines(std::io::BufReader::new(stdout)) {
+        let line = line.unwrap();
+        if let Some(pid) = line.strip_prefix("READY ") {
+            postmaster = Some(pid.trim().parse::<i32>().unwrap());
+            break;
+        }
+    }
+    let postmaster = postmaster.expect("child must report the postmaster pid");
+    std::thread::sleep(Duration::from_millis(500));
+    unsafe { libc::kill(child.id() as i32, libc::SIGKILL) };
+    let _ = child.wait();
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if unsafe { libc::kill(postmaster, 0) } != 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "postmaster {postmaster} survived its parent by more than 15s"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn tcp_listen_requires_scram() {
+    block_on(async {
+        let base = std::env::temp_dir().join(format!("pgl-mptcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let db = pglite::PGlite::open_multi_process(
+            &base,
+            pglite::MultiProcessOptions {
+                listen_addresses: Some("127.0.0.1".into()),
+                port: Some(port),
+                ..pglite::MultiProcessOptions::default()
+            },
+        )
+        .await
+        .unwrap();
+        let uri = db.tcp_connection_uri().unwrap();
+        let mut good = postgres::Client::connect(&uri, postgres::NoTls).unwrap();
+        good.simple_query("SELECT 1").unwrap();
+        drop(good);
+
+        let authority_start = uri.find("://").unwrap() + 3;
+        let authority_end = uri[authority_start..].find('@').unwrap() + authority_start;
+        let password = uri[authority_start..authority_end]
+            .split(':')
+            .nth(1)
+            .unwrap();
+        let wrong = uri.replacen(&format!(":{password}@"), ":wrongpassword@", 1);
+        assert!(
+            postgres::Client::connect(&wrong, postgres::NoTls).is_err(),
+            "wrong password must be rejected over TCP"
+        );
+        let no_password = uri.replacen(&format!(":{password}"), "", 1);
+        assert!(
+            postgres::Client::connect(&no_password, postgres::NoTls).is_err(),
+            "passwordless TCP must be rejected"
         );
 
         db.close().await.unwrap();

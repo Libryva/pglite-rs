@@ -41,7 +41,7 @@ int			pgl_tramp_top = -1;
 void
 pgl_native_exit(int status)
 {
-	if (pgl_tramp_top >= 0)
+	if (pgl_tramp_top >= 0 && pgl_tramp_top < PGL_TRAMP_MAX)
 		siglongjmp(pgl_tramp[pgl_tramp_top], status + 1);
 	exit(status);
 }
@@ -52,6 +52,10 @@ pgl_native_call(int (*entry)(int, char **), int argc, char **argv)
 	int			rc;
 	int			jumped;
 
+	if (entry == NULL)
+		return -1;
+	if (pgl_tramp_top + 1 >= PGL_TRAMP_MAX)
+		return -2;
 	pgl_tramp_top++;
 	jumped = sigsetjmp(pgl_tramp[pgl_tramp_top], 1);
 	if (jumped != 0)

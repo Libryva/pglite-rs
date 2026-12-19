@@ -4,17 +4,18 @@ on:
   push:
     branches: [release, main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
     strategy:
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -22,11 +23,15 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev libssl-dev
 
+      - name: Engine cache key
+        id: cache-key
+        run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
-          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/build-libpglite.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/patches/*', '.gitmodules') }}
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}
 
       - name: Build libpglite
         run: ./native/build-libpglite.sh
@@ -62,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg: [15, 17]
+        pg: [15, 17, 18]
     services:
       postgres:
         image: postgres:${{ matrix.pg }}
@@ -76,7 +81,7 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -89,11 +94,15 @@ jobs:
           docker restart ${{ job.services.postgres.id }}
           until PGPASSWORD=postgres pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
 
+      - name: Engine cache key
+        id: cache-key
+        run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
-          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/build-libpglite.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/patches/*', '.gitmodules') }}
+          key: engine-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}
 
       - name: Build libpglite
         run: ./native/build-libpglite.sh

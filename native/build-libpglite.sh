@@ -4,7 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/postgres-pglite"
 OUT="$ROOT/native/out"
-CC="${CC:-clang}"
+if [ -z "${CC:-}" ]; then
+  if command -v clang >/dev/null 2>&1; then
+    CC=clang
+  else
+    CC=gcc
+  fi
+fi
 
 ICU_CONFIGURE="--without-icu"
 ICU_ARCHIVES=""
@@ -52,6 +58,7 @@ if [ ! -f "$BUILD/config.status" ]; then
     "$ICU_CONFIGURE" \
     --without-readline \
     --with-zlib \
+    ${PG_CONFIGURE_EXTRA:-} \
     CFLAGS="-O2 -fPIC")
 fi
 
@@ -79,12 +86,58 @@ if [ "$(uname)" = "Darwin" ]; then
 fi
 case "$(uname)" in MINGW*|MSYS*) SL_FLAGS="$LINK_OBJS -lws2_32" ;; esac
 
+PG_MAKE="${MAKE:-make}"
 rm -f "$BUILD/src/backend/main/main.o" "$BUILD/src/backend/main/objfiles.txt" "$BUILD/src/bin/initdb/initdb.o" "$BUILD/src/backend/postgres"
-make -C "$BUILD" -j"$NPROC" COPT="$PGLITE_DEFS" LDFLAGS_EX="$LINK_OBJS" LDFLAGS_SL="$SL_FLAGS"
-make -C "$BUILD" install COPT="$PGLITE_DEFS" LDFLAGS_EX="$LINK_OBJS" LDFLAGS_SL="$SL_FLAGS"
+"$PG_MAKE" -C "$BUILD" -j"$NPROC" COPT="$PGLITE_DEFS" LDFLAGS_EX="$LINK_OBJS" LDFLAGS_SL="$SL_FLAGS"
+"$PG_MAKE" -C "$BUILD" install COPT="$PGLITE_DEFS" LDFLAGS_EX="$LINK_OBJS" LDFLAGS_SL="$SL_FLAGS"
 
 rm -f "$BUILD/src/backend/main/main.o"
-make -C "$BUILD/src/backend/main" main.o COPT="$PGLITE_DEFS -Dmain=pgl_backend_main"
+"$PG_MAKE" -C "$BUILD/src/backend/main" main.o COPT="$PGLITE_DEFS -Dmain=pgl_backend_main"
+
+STATIC_PLPGSQL_DIR="$OUT/static_plpgsql"
+rm -rf "$STATIC_PLPGSQL_DIR"
+mkdir -p "$STATIC_PLPGSQL_DIR"
+PLPGSQL_CPPFLAGS="-I$BUILD/src/pl/plpgsql/src -I$SRC/src/pl/plpgsql/src -I$BUILD/src/include -I$SRC/src/include"
+case "$(uname)" in
+  MINGW*|MSYS*)
+    PLPGSQL_CPPFLAGS="$PLPGSQL_CPPFLAGS -I$SRC/src/include/port/win32 -DWIN32_STACK_RLIMIT=4194304 -DBUILDING_DLL"
+    ;;
+esac
+for f in pl_comp.c pl_exec.c pl_funcs.c pl_gram.c pl_handler.c pl_scanner.c; do
+  src_c="$SRC/src/pl/plpgsql/src/$f"
+  [ -f "$BUILD/src/pl/plpgsql/src/$f" ] && src_c="$BUILD/src/pl/plpgsql/src/$f"
+  "$CC" -O2 -fPIC $PLPGSQL_CPPFLAGS $PGLITE_DEFS \
+    -DPg_magic_func=pgl_plpgsql_Pg_magic_func -D_PG_init=pgl_plpgsql_PG_init \
+    -c "$src_c" -o "$STATIC_PLPGSQL_DIR/${f%.c}.o"
+done
+
+STATIC_EXT_OBJS=""
+STATIC_EXT_ARCHIVE_OBJS=""
+OPENSSL_STATIC=""
+if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
+  if [ -f /mingw64/lib/libcrypto.a ]; then
+    OPENSSL_STATIC=/mingw64/lib/libcrypto.a
+  elif [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+    OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
+    [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] && OPENSSL_STATIC="$OPENSSL_PREFIX/lib/libcrypto.a"
+  elif [ -f /usr/lib/x86_64-linux-gnu/libcrypto.a ]; then
+    OPENSSL_STATIC=/usr/lib/x86_64-linux-gnu/libcrypto.a
+  fi
+  if [ -z "$OPENSSL_STATIC" ]; then
+    echo "FATAL: static libcrypto.a not found (required by statically linked pgcrypto); install OpenSSL development files or set PGLITE_SKIP_STATIC_EXT=1" >&2
+    exit 1
+  fi
+  "$ROOT/native/build-extensions.sh" pgcrypto pgvector pg_trgm unaccent
+  "$ROOT/native/build-extensions.sh" --static pgcrypto pgvector pg_trgm unaccent
+  "$ROOT/native/gen_static_ext_registry.sh" "$OUT/pglite_static_ext_generated.c" \
+    "pgcrypto:$SRC/contrib/pgcrypto" \
+    "vector:$SRC/pglite/other_extensions/vector" \
+    "pg_trgm:$SRC/contrib/pg_trgm" \
+    "unaccent:$SRC/contrib/unaccent"
+  "$CC" -O2 -fPIC -c "$OUT/pglite_static_ext_generated.c" -o "$OUT/pglite_static_ext_generated.o"
+  STATIC_EXT_OBJS="$(find "$SRC/contrib/pgcrypto" "$SRC/pglite/other_extensions/vector" "$SRC/contrib/pg_trgm" "$SRC/contrib/unaccent" -name '*.o' ! -name 'win32ver.o' | sort)"
+  STATIC_EXT_ARCHIVE_OBJS="$OUT/pglite_static_ext_generated.o $STATIC_EXT_OBJS"
+fi
 
 BACKEND_OBJS="$(cd "$BUILD" && cat $(find src/backend src/timezone -name objfiles.txt) | tr ' ' '\n' | sed '/^$/d' | sort -u)"
 
@@ -92,7 +145,7 @@ if [ "$(uname)" = "Darwin" ]; then
   (cd "$BUILD" && libtool -static -o "$OUT/libpglite.a" $BACKEND_OBJS \
     src/common/libpgcommon_srv.a src/port/libpgport_srv.a \
     "$OUT/pglitec.o" "$OUT/pglite_native.o" "$OUT/pglite_reset.o" \
-    "$OUT/pglite_static_ext.o" $ICU_ARCHIVES)
+    "$OUT/pglite_static_ext.o" "$STATIC_PLPGSQL_DIR"/*.o $STATIC_EXT_ARCHIVE_OBJS $OPENSSL_STATIC $ICU_ARCHIVES)
 else
   (cd "$BUILD" && {
     echo "create libpglite.a"
@@ -102,10 +155,19 @@ else
     case "$(uname)" in MINGW*|MSYS*) echo "delete getopt_srv.o getopt_long_srv.o" ;; esac
     echo "addmod ../pglitec.o"; echo "addmod ../pglite_native.o"; echo "addmod ../pglite_reset.o"
     echo "addmod ../pglite_static_ext.o"
-    case "$(uname)" in MINGW*|MSYS*)
-      for o in src/pl/plpgsql/src/*.o; do echo "addmod $o"; done ;;
-    esac
-    for a in $ICU_ARCHIVES; do echo "addlib $a"; done
+    for o in ../static_plpgsql/*.o; do echo "addmod $o"; done
+    for o in $STATIC_EXT_ARCHIVE_OBJS; do
+      if command -v cygpath >/dev/null 2>&1; then o="$(cygpath -m "$o")"; fi
+      echo "addmod $o"
+    done
+    if [ -n "$OPENSSL_STATIC" ]; then
+      if command -v cygpath >/dev/null 2>&1; then OPENSSL_STATIC="$(cygpath -m "$OPENSSL_STATIC")"; fi
+      echo "addlib $OPENSSL_STATIC"
+    fi
+    for a in $ICU_ARCHIVES; do
+      if command -v cygpath >/dev/null 2>&1; then a="$(cygpath -m "$a")"; fi
+      echo "addlib $a"
+    done
     echo "save"
     echo "end"
   } | ar -M && mv -f libpglite.a "$OUT/libpglite.a")

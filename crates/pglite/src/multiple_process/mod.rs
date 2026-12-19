@@ -7,12 +7,15 @@
 //! server is gone the connection leaves the rotation. Acquire waits are bounded by a
 //! 30s timeout surfacing [`Error::PoolExhausted`](crate::Error).
 //!
-//! Orphan caveat: if the host process is SIGKILLed, the child postmaster's process
-//! group receives no signal; the next `open_multi_process` on the same data dir relies
-//! on Postgres' stale `postmaster.pid` handling, and abandoned socket dirs under the
-//! OS temp dir persist until the OS cleans them.
+//! Parent-death protection: on Linux the postmaster gets `PR_SET_PDEATHSIG`; on
+//! macOS a forked supervisor holds a pipe whose write end lives in the host
+//! process and kills the postmaster's process group if the host dies. Postmasters
+//! stranded by older hosts or SIGKILL races are reclaimed by
+//! [`reap_orphaned_postmasters`](crate::reap_orphaned_postmasters); abandoned
+//! socket dirs under the OS temp dir persist until the OS cleans them.
 
 pub(crate) mod notify;
+mod parent_death;
 pub(crate) mod pool;
 
 use std::os::unix::fs::PermissionsExt;
@@ -24,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::db::{Backend, LocaleProvider, PGlite};
-use crate::engine::Engine;
+use crate::engine::{DataDirLock, Engine};
 use crate::error::Error;
 use pool::Pool;
 
@@ -43,6 +46,16 @@ pub struct MultiProcessOptions {
     pub locale_provider: LocaleProvider,
     pub listen_addresses: Option<String>,
     pub port: Option<u16>,
+    pub runtime_dir: Option<PathBuf>,
+}
+
+impl MultiProcessOptions {
+    /// Selects where the native runtime is extracted. Overrides the
+    /// `PGLITE_RUNTIME_DIR` environment variable.
+    pub fn with_runtime_dir(mut self, runtime_dir: impl Into<PathBuf>) -> Self {
+        self.runtime_dir = Some(runtime_dir.into());
+        self
+    }
 }
 
 impl Default for MultiProcessOptions {
@@ -59,6 +72,7 @@ impl Default for MultiProcessOptions {
             locale_provider: LocaleProvider::default(),
             listen_addresses: None,
             port: None,
+            runtime_dir: None,
         }
     }
 }
@@ -66,8 +80,13 @@ impl Default for MultiProcessOptions {
 pub(crate) struct Server {
     child: Mutex<Child>,
     pid: i32,
+    _dir_lock: DataDirLock,
+    _runtime_lease: crate::runtime::RuntimeLease,
+    _parent_death: parent_death::ParentDeathGuard,
     pub(crate) sock_dir: PathBuf,
     pub(crate) sock_path: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) tcp_password: Option<String>,
 }
 
 impl Server {
@@ -76,6 +95,8 @@ impl Server {
         data_dir: &Path,
         options: &MultiProcessOptions,
         pool_size: usize,
+        dir_lock: DataDirLock,
+        runtime_lease: crate::runtime::RuntimeLease,
     ) -> Result<Arc<Server>, Error> {
         let sock_dir = Engine::ram_backed_dir().join(format!(
             "pgl-{}-{}",
@@ -83,6 +104,16 @@ impl Server {
             INSTANCE_COUNTER.fetch_add(1, Ordering::SeqCst)
         ));
         let port = options.port.unwrap_or(5432);
+        let tcp_enabled = options
+            .listen_addresses
+            .as_deref()
+            .map(|addresses| !addresses.trim().is_empty())
+            .unwrap_or(false);
+        let tcp_password = if tcp_enabled {
+            Some(crate::random::hex_token(24)?)
+        } else {
+            None
+        };
         let sock_path = sock_dir.join(format!(".s.PGSQL.{port}"));
         if sock_path.as_os_str().len() > 96 {
             return Err(Error::PostmasterStart(format!(
@@ -93,7 +124,8 @@ impl Server {
         std::fs::create_dir_all(&sock_dir)?;
         std::fs::set_permissions(&sock_dir, std::fs::Permissions::from_mode(0o700))?;
 
-        let mut cmd = Command::new(runtime_dir.join("bin/postgres"));
+        let mut cmd =
+            Command::new(runtime_dir.join(format!("bin/postgres{}", std::env::consts::EXE_SUFFIX)));
         cmd.arg("-D")
             .arg(data_dir)
             .arg("-k")
@@ -122,16 +154,24 @@ impl Server {
         let log = std::fs::File::create(sock_dir.with_extension("log"))?;
         cmd.stdout(Stdio::null()).stderr(log);
         cmd.process_group(0);
+        parent_death::arm_pdeathsig(&mut cmd);
         let child = cmd
             .spawn()
             .map_err(|e| Error::PostmasterStart(e.to_string()))?;
         let pid = child.id() as i32;
+        let parent_death = parent_death::ParentDeathGuard::arm(data_dir, pid)
+            .map_err(|e| Error::PostmasterStart(e.to_string()))?;
 
         let server = Arc::new(Server {
             child: Mutex::new(child),
             pid,
+            _dir_lock: dir_lock,
+            _runtime_lease: runtime_lease,
+            _parent_death: parent_death,
             sock_dir,
             sock_path,
+            data_dir: data_dir.to_path_buf(),
+            tcp_password,
         });
 
         let deadline = Instant::now() + Duration::from_secs(15);
@@ -159,6 +199,16 @@ impl Server {
             }
         }
         Ok(server)
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_wait()
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     pub(crate) fn shutdown(&self) {
@@ -213,6 +263,22 @@ impl PGlite {
         }
     }
 
+    pub fn tcp_connection_uri(&self) -> Option<String> {
+        match self.backend() {
+            Backend::MultiProcess(pool) => {
+                let password = pool.server.tcp_password.as_deref()?;
+                let pidfile =
+                    std::fs::read_to_string(pool.server.data_dir.join("postmaster.pid")).ok()?;
+                let port = pidfile.lines().nth(3)?.trim();
+                Some(format!(
+                    "postgresql://{}:{}@127.0.0.1:{}/{}",
+                    pool.credentials.0, password, port, pool.credentials.1
+                ))
+            }
+            _ => None,
+        }
+    }
+
     pub fn connection_uri(&self) -> Option<String> {
         match self.backend() {
             Backend::MultiProcess(pool) => Some(format!(
@@ -230,9 +296,9 @@ impl PGlite {
         options: MultiProcessOptions,
     ) -> Result<PGlite, Error> {
         let data_dir = data_dir.as_ref().to_path_buf();
-        let runtime_dir = Engine::runtime_dir();
-        Engine::extract_runtime_to(&runtime_dir)?;
-        Engine::run_initdb_at(
+        let runtime_dir = crate::runtime::resolve_runtime_dir(options.runtime_dir.as_deref());
+        let runtime_lease = crate::runtime::ensure_runtime(&runtime_dir)?;
+        let dir_lock = DataDirLock::prepare_and_lock(
             &runtime_dir,
             &data_dir,
             &options.username,
@@ -240,15 +306,46 @@ impl PGlite {
         )?;
 
         let pool_size = options.max_connections.max(1);
-        let server = Server::spawn(&runtime_dir, &data_dir, &options, pool_size)?;
+        let server = Server::spawn(
+            &runtime_dir,
+            &data_dir,
+            &options,
+            pool_size,
+            dir_lock,
+            runtime_lease,
+        )?;
         let config = pool::PoolConfig {
             min: options.min_connections.min(pool_size),
             max: pool_size,
             idle_ttl: options.idle_ttl,
         };
         let pool = Pool::start(server, config, &options.username, &options.database)?;
-        let db = PGlite::assemble(Backend::MultiProcess(Arc::new(pool)), data_dir);
+        let tcp_password = pool.server.tcp_password.clone();
+        let db = PGlite::assemble(Backend::MultiProcess(Arc::new(pool)), data_dir.clone());
+        if let Some(password) = tcp_password {
+            configure_tcp_scram(&db, &data_dir, &options.username, &password).await?;
+        }
         db.sweep_live_views().await?;
         Ok(db)
     }
+}
+
+async fn configure_tcp_scram(
+    db: &PGlite,
+    data_dir: &Path,
+    username: &str,
+    password: &str,
+) -> Result<(), Error> {
+    debug_assert!(password.chars().all(|c| c.is_ascii_hexdigit()));
+    let role = format!("\"{}\"", username.replace('"', "\"\""));
+    db.exec(&format!("ALTER USER {role} PASSWORD '{password}'"))
+        .await?;
+    let hba_path = data_dir.join("pg_hba.conf");
+    let existing = std::fs::read_to_string(&hba_path)?;
+    let tcp_rules = "host all all 0.0.0.0/0 scram-sha-256\nhost all all ::/0 scram-sha-256\n";
+    if !existing.starts_with(tcp_rules) {
+        std::fs::write(&hba_path, format!("{tcp_rules}{existing}"))?;
+    }
+    db.query("SELECT pg_reload_conf()", &[]).await?;
+    Ok(())
 }
