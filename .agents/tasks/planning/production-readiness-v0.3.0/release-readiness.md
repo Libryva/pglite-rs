@@ -1,22 +1,23 @@
 # Release Readiness Checklist — super-pglite-rs v0.3.0
 
-Status: **IN PROGRESS** (2026-12-16). `[x]` means verified on macOS ARM64 with
+Status: **IN PROGRESS** (2026-12-19). `[x]` means verified on macOS ARM64 with
 recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 `[ ]` means not verified. Windows/Linux legs require the owner's machines
-(Rule: OS-specific work runs on the matching machine).
+(Rule: OS-specific work runs on the matching machine). Per-target evidence and
+its limits are in `platform-verification.md`.
 
 ## Engine and Compatibility
 - [x] PostgreSQL 18.7 verified at runtime (macOS ARM64).
 - [x] Native engine source and patch lineage documented (`AGENTS.md`, `check-pins.sh`, SBOM).
-- [ ] All five Tier 1 targets build successfully (macOS ARM64 verified; Windows GNU/Linux x64 verified in Phase 1; Intel macOS and Linux ARM64 unverified).
-- [ ] All five Tier 1 targets link successfully.
-- [ ] All five Tier 1 targets execute real database operations (macOS ARM64 and Windows GNU verified; Linux x64 Phase 1; Intel macOS/Linux ARM64 unverified).
+- [ ] All five Tier 1 targets build successfully at HEAD (macOS ARM64, Intel macOS under Rosetta 2 and Windows GNU on the owner's machine verified 2026-12-17; Linux x64 and Linux ARM64 unverified at HEAD on an owned device — the only Linux and Intel-macOS passes on record are hosted-runner runs, which are not counted as verification).
+- [ ] All five Tier 1 targets link successfully (macOS ARM64, Intel macOS and Windows GNU done; Linux x64 and Linux ARM64 unverified).
+- [ ] All five Tier 1 targets execute real database operations (macOS ARM64 and Intel macOS under Rosetta 2: workspace 99/0; Windows GNU: default-feature lanes only, extension and ORM lanes not run; Linux unverified at HEAD, and the hosted Linux `ci` has been red since `88b39ce`).
 - [x] Clean downstream consumption verified (macOS: packaged `.crate` consumer, offline, no env overrides, 2026-12-16).
 - [x] No undocumented consumer-side build workarounds (static extension registration removed the macOS/Linux `-export_dynamic` need).
 
 ## Extensions and ORM
-- [ ] Native pgvector works across all Tier 1 targets (macOS ARM64 verified).
-- [ ] Native pgcrypto works across all Tier 1 targets (macOS ARM64 verified).
+- [ ] Native pgvector works across all Tier 1 targets (macOS ARM64 verified; Windows GNU builds and links it but its runtime lane has not run there; Intel macOS and Linux unverified).
+- [ ] Native pgcrypto works across all Tier 1 targets (macOS ARM64 verified; Windows GNU builds and links it but its runtime lane has not run there; Intel macOS and Linux unverified).
 - [x] HNSW and IVFFlat validated (distance-profile equality with exact search, planner index path asserted).
 - [x] Diesel works (macOS ARM64, TCP gateway).
 - [x] Diesel Async works (macOS ARM64, TCP gateway).
@@ -64,13 +65,15 @@ recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 - [x] Offline build path verified (clean-room consumer, `--offline`).
 - [x] Package contents verified (`cargo package` for the lib crate; payload staged).
 - [x] License notices verified (bundled in every crate + SBOM).
-- [ ] CI/CD matrix passing (no hosted CI used for verification; Windows/Linux legs unverified on owned devices).
+- [ ] CI/CD matrix passing (hosted `ci` is not used for verification; it auto-runs on every pull-request push and has been red on Linux since `88b39ce` — Phase 9 in the tracker; Windows/Linux legs unverified on owned devices).
 - [x] Public documentation accurate (README feature/API sections current).
 - [x] Upstream synchronization documented (`AGENTS.md`).
 - [x] MSVC feasibility report complete (`windows-msvc-feasibility.md`).
 - [x] Audit findings P-01 through P-20 have explicit dispositions (tracker §Audit dispositions: 11 resolved, 8 partial, 1 open, 1 by design).
 
 ## Release Mechanics
+- [ ] `release.yml` proven for the current build layout: the static `libcrypto.a` lookup is x86_64-only on Linux (Linux ARM64 would exit FATAL) and the hosted MSYS2 step installs no OpenSSL package; the workflow has never been run for this layout.
+- [ ] Hosted-runner policy for this repository decided by the owner (`ci.yml` triggers, and whether the five release payloads may be built on hosted runners — today the only route to Linux ARM64 and Intel macOS). Any push to `release`, including the merge of the pull request, starts the five-target `release` build.
 - [ ] Tag `v0.3.0` cut on `release` and the tag-gated publish workflow run.
-- [ ] `super-pglite-rs` family published to crates.io (needs the owner's token).
+- [ ] `super-pglite-rs` family published to crates.io (needs the owner's token as the `CARGO_REGISTRY_TOKEN` repository secret; none visible 2026-12-19).
 - [ ] Downstream pin cutover in the consuming application.
