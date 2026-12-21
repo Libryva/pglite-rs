@@ -5,7 +5,7 @@ pub(crate) fn arm_pdeathsig(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     let host_pid = std::process::id();
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
