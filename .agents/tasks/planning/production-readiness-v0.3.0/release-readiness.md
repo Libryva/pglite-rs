@@ -4,20 +4,22 @@ Status: **IN PROGRESS** (2026-12-19). `[x]` means verified on macOS ARM64 with
 recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 `[ ]` means not verified. Windows/Linux legs require the owner's machines
 (Rule: OS-specific work runs on the matching machine). Per-target evidence and
-its limits are in `platform-verification.md`.
+its limits are in `platform-verification.md`. Windows is deferred (owner
+direction 2026-12-21): macOS and Linux are the primary devices, so Windows
+lines below are parked rather than pending.
 
 ## Engine and Compatibility
 - [x] PostgreSQL 18.7 verified at runtime (macOS ARM64).
 - [x] Native engine source and patch lineage documented (`AGENTS.md`, `check-pins.sh`, SBOM).
-- [ ] All five Tier 1 targets build successfully at HEAD (macOS ARM64, Intel macOS under Rosetta 2 and Windows GNU on the owner's machine verified 2026-12-17; Linux x64 and Linux ARM64 unverified at HEAD on an owned device — the only Linux and Intel-macOS passes on record are hosted-runner runs, which are not counted as verification).
+- [ ] All five Tier 1 targets build successfully at HEAD (macOS ARM64 and Intel macOS under Rosetta 2 verified on owned hardware, Windows GNU verified 2026-12-17 and deferred; Linux x64 and Linux ARM64 unverified at HEAD on an owned device — the only Linux and Intel-macOS passes on record are hosted-runner runs, which are not counted as verification).
 - [ ] All five Tier 1 targets link successfully (macOS ARM64, Intel macOS and Windows GNU done; Linux x64 and Linux ARM64 unverified).
-- [ ] All five Tier 1 targets execute real database operations (macOS ARM64 and Intel macOS under Rosetta 2: workspace 99/0; Windows GNU: default-feature lanes only, extension and ORM lanes not run; Linux unverified at HEAD, and the hosted Linux `ci` has been red since `88b39ce`).
+- [ ] All five Tier 1 targets execute real database operations (macOS ARM64 and Intel macOS under Rosetta 2: workspace 99/0; Windows GNU: default-feature lanes only, deferred; Linux unverified at HEAD — the hosted Linux `ci` was red since `88b39ce` on the reaper unit test, fixed in ec425b0).
 - [x] Clean downstream consumption verified (macOS: packaged `.crate` consumer, offline, no env overrides, 2026-12-16).
 - [x] No undocumented consumer-side build workarounds (static extension registration removed the macOS/Linux `-export_dynamic` need).
 
 ## Extensions and ORM
-- [ ] Native pgvector works across all Tier 1 targets (macOS ARM64 verified; Windows GNU builds and links it but its runtime lane has not run there; Intel macOS and Linux unverified).
-- [ ] Native pgcrypto works across all Tier 1 targets (macOS ARM64 verified; Windows GNU builds and links it but its runtime lane has not run there; Intel macOS and Linux unverified).
+- [ ] Native pgvector works across all Tier 1 targets (macOS ARM64 verified; Windows deferred; Intel macOS and Linux unverified).
+- [ ] Native pgcrypto works across all Tier 1 targets (macOS ARM64 verified; Windows deferred; Intel macOS and Linux unverified).
 - [x] HNSW and IVFFlat validated (distance-profile equality with exact search, planner index path asserted).
 - [x] Diesel works (macOS ARM64, TCP gateway).
 - [x] Diesel Async works (macOS ARM64, TCP gateway).
@@ -72,8 +74,8 @@ its limits are in `platform-verification.md`.
 - [x] Audit findings P-01 through P-20 have explicit dispositions (tracker §Audit dispositions: 11 resolved, 8 partial, 1 open, 1 by design).
 
 ## Release Mechanics
-- [ ] `release.yml` proven for the current build layout: the static `libcrypto.a` lookup is x86_64-only on Linux (Linux ARM64 would exit FATAL) and the hosted MSYS2 step installs no OpenSSL package; the workflow has never been run for this layout.
-- [ ] Hosted-runner policy for this repository decided by the owner (`ci.yml` triggers, and whether the five release payloads may be built on hosted runners — today the only route to Linux ARM64 and Intel macOS). Any push to `release`, including the merge of the pull request, starts the five-target `release` build.
+- [ ] `release.yml` proven for the current build layout: the matrix and publish loops now cover the four macOS and Linux targets only (214e0cb) and the static `libcrypto.a` lookup accepts a prefix and every Linux architecture (5d8ce75), but the workflow has never been run for this layout.
+- [ ] Hosted-runner policy for this repository decided by the owner (`ci.yml` triggers, and whether the four release payloads may be built on hosted runners — today the only route to Linux ARM64). Any push to `release`, including the merge of the pull request, starts the four-target `release` build.
 - [ ] Tag `v0.3.0` cut on `release` and the tag-gated publish workflow run.
 - [ ] `super-pglite-rs` family published to crates.io (needs the owner's token as the `CARGO_REGISTRY_TOKEN` repository secret; none visible 2026-12-19).
 - [ ] Downstream pin cutover in the consuming application.

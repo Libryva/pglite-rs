@@ -53,3 +53,16 @@
 Windows fixes made while verifying (all committed): generated `win32ver.rc` (+`pg_config.h`) for PGXS ext builds, prefix-based extension packaging (drive-letter `DESTDIR` broke), portable sha256, `cygpath -m` for `ar` archive members, `BUILDING_DLL` static objects with auto-import for the throwaway DLL link, `crypt32`/`bcrypt` link libs, `win32ver.o` excluded from the merged archive, `dispatch_notifications_to` cfg widened, `drop(file)` before backup rename, bigint casts in `stats()`, unix-gated migration test, root-dir symlink rejection.
 
 Machine state 2026-12-19: the Windows PC is offline on Tailscale (`offline, last seen 1d ago`, port 22 closed) and `linux-dev3` is unreachable.
+
+## 2026-12-21 — macOS and Linux first; Windows deferred
+
+Owner direction (2026-12-21): macOS and Linux are the primary devices; Windows
+verification and release payloads are deferred. The Windows rows above stay as
+evidence of what ran before the deferral.
+
+| Target | Device | Result | Notes |
+|---|---|---|---|
+| `aarch64-apple-darwin` | this Mac | PASS | reaper rework `ec425b0`: workspace + multi-process lane 115 passed / 0 failed, clippy `-D warnings` and fmt clean; the 5 reaper unit tests pass in three consecutive runs |
+| `x86_64-unknown-linux-gnu` (reaper unit tests only) | `linux-dev3` via `hc` (proved: hostname `android-dev3`, whoami `dev3`, Ubuntu 24.04.5, kernel 7.0.0-1021-aws, hc 0.1.23) | PASS | `crates/pglite/src/orphan.rs` compiled standalone with the two lock helpers copied verbatim from `engine.rs` (`rustc` 1.100.1): 5 passed / 0 failed directly, and 5 passed / 0 failed under a process that sets `PR_SET_CHILD_SUBREAPER` — the environment in which the old code failed with "expected to reap the orphan" (reproduced on this machine 2026-12-21 before the fix) |
+| `x86_64-unknown-linux-gnu` (engine lanes) | `linux-dev3` | PENDING | build dependencies now available without root in `~/pglite-verify-20261221/deps` (bison, flex, m4, patchelf, pkg-config, libssl-dev, zlib1g-dev, extracted with `dpkg -x` from a private apt state); engine build and full test lanes not run yet |
+| `x86_64-pc-windows-gnu` | owner's Windows PC | DEFERRED | owner direction 2026-12-21; PC also offline (Tailscale `offline`) |
