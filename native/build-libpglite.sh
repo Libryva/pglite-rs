@@ -115,16 +115,23 @@ STATIC_EXT_OBJS=""
 STATIC_EXT_ARCHIVE_OBJS=""
 OPENSSL_STATIC=""
 if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
-  if [ -f /mingw64/lib/libcrypto.a ]; then
+  if [ -n "${PGLITE_OPENSSL_ROOT:-}" ] && [ -f "$PGLITE_OPENSSL_ROOT/lib/libcrypto.a" ]; then
+    OPENSSL_STATIC="$PGLITE_OPENSSL_ROOT/lib/libcrypto.a"
+  elif [ -f /mingw64/lib/libcrypto.a ]; then
     OPENSSL_STATIC=/mingw64/lib/libcrypto.a
   elif [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
     OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
     [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] && OPENSSL_STATIC="$OPENSSL_PREFIX/lib/libcrypto.a"
-  elif [ -f /usr/lib/x86_64-linux-gnu/libcrypto.a ]; then
-    OPENSSL_STATIC=/usr/lib/x86_64-linux-gnu/libcrypto.a
+  else
+    for candidate in "$("$CC" -print-file-name=libcrypto.a 2>/dev/null)" /usr/lib/*/libcrypto.a /usr/lib/libcrypto.a /usr/local/lib/libcrypto.a; do
+      if [ -n "$candidate" ] && [ -f "$candidate" ]; then
+        OPENSSL_STATIC="$candidate"
+        break
+      fi
+    done
   fi
   if [ -z "$OPENSSL_STATIC" ]; then
-    echo "FATAL: static libcrypto.a not found (required by statically linked pgcrypto); install OpenSSL development files or set PGLITE_SKIP_STATIC_EXT=1" >&2
+    echo "FATAL: static libcrypto.a not found (required by statically linked pgcrypto); install OpenSSL development files, point PGLITE_OPENSSL_ROOT at a prefix with include/ and lib/, or set PGLITE_SKIP_STATIC_EXT=1" >&2
     exit 1
   fi
   "$ROOT/native/build-extensions.sh" pgcrypto pgvector pg_trgm unaccent

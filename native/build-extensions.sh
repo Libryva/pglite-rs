@@ -14,17 +14,21 @@ if [ "${1:-}" = "--static" ]; then
   shift
 fi
 
-if [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
+if [ -n "${PGLITE_OPENSSL_ROOT:-}" ] && [ -d "$PGLITE_OPENSSL_ROOT/include" ]; then
+  OPENSSL_PREFIX="$PGLITE_OPENSSL_ROOT"
+elif [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
   OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
-  export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-  EXT_CPPFLAGS="-I$OPENSSL_PREFIX/include"
-  EXT_LDFLAGS="-L$OPENSSL_PREFIX/lib"
 elif [ -d /mingw64/include/openssl ]; then
   EXT_CPPFLAGS="-I/mingw64/include"
   EXT_LDFLAGS="-L/mingw64/lib"
 else
   EXT_CPPFLAGS=""
   EXT_LDFLAGS=""
+fi
+if [ -n "${OPENSSL_PREFIX:-}" ]; then
+  export PKG_CONFIG_PATH="$OPENSSL_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+  EXT_CPPFLAGS="-I$OPENSSL_PREFIX/include"
+  EXT_LDFLAGS="-L$OPENSSL_PREFIX/lib"
 fi
 
 sha256_of() {
