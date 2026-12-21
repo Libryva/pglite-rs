@@ -1,16 +1,26 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use crate::engine::{try_lock_exclusive, unlock_exclusive};
+
 const RUNTIME_DIR_PREFIX: &str = "pglite-rs-runtime-";
 const HOME_RUNTIME_PREFIX: &str = "pglite-runtime-";
+#[cfg(unix)]
+const LOCK_FILE: &str = ".pglite.lock";
 
-/// Stops postmasters stranded by an abruptly dead host process (SIGKILL,
-/// `process::exit`, an interrupted test): PPID 1, execing a `pglite-rs`
-/// runtime's `bin/postgres`, with a data dir under `temp_root` (or the
-/// system temp dir when `None`) — test/dev leftovers, never a real home
-/// store. Mirrors the server shutdown ladder (SIGINT, group SIGTERM,
-/// SIGKILL), re-validating identity before each escalation and counting
-/// only observed exits. Returns how many postmasters were reaped.
+/// Stops postmasters stranded by a dead host process (SIGKILL,
+/// `process::exit`, an interrupted test). Only postmasters execing a
+/// `pglite-rs` runtime's `bin/postgres` with a data dir under `temp_root`
+/// (or the system temp dir when `None`) qualify — test/dev leftovers, never
+/// a real home store. Such a postmaster is an orphan once no live process
+/// holds its data directory's lock: the kernel drops that lock when the
+/// holder dies, so the rule holds under any process supervisor. Data
+/// directories that predate the lock fall back to "parent is PID 1", which a
+/// supervisor that adopts orphans defeats. Mirrors the server shutdown
+/// ladder (SIGINT, group SIGTERM, SIGKILL), re-validating identity before
+/// each escalation and counting only observed exits. Returns how many
+/// postmasters were reaped.
 pub fn reap_orphaned_postmasters(temp_root: Option<&Path>) -> usize {
     #[cfg(unix)]
     {
@@ -27,7 +37,23 @@ pub fn reap_orphaned_postmasters(temp_root: Option<&Path>) -> usize {
 }
 
 #[cfg(unix)]
-fn orphan_postgres_pids(ps_text: &str, temp_root: &Path) -> Vec<(i32, String)> {
+struct Postmaster {
+    pid: i32,
+    ppid: i32,
+    data_dir: String,
+}
+
+#[cfg(unix)]
+fn ps_listing() -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-axww", "-o", "pid=,ppid=,command="])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(unix)]
+fn temp_postmasters(ps_text: &str, temp_root: &Path) -> Vec<Postmaster> {
     let mut found = Vec::new();
     for line in ps_text.lines() {
         let mut fields = line.split_whitespace();
@@ -37,7 +63,7 @@ fn orphan_postgres_pids(ps_text: &str, temp_root: &Path) -> Vec<(i32, String)> {
         let (Ok(pid), Ok(ppid)) = (pid.parse::<i32>(), ppid.parse::<i32>()) else {
             continue;
         };
-        if ppid != 1 || pid <= 1 {
+        if pid <= 1 {
             continue;
         }
         let rest: Vec<&str> = fields.collect();
@@ -58,32 +84,44 @@ fn orphan_postgres_pids(ps_text: &str, temp_root: &Path) -> Vec<(i32, String)> {
             continue;
         };
         if Path::new(data_dir).starts_with(temp_root) {
-            found.push((pid, (*data_dir).to_string()));
+            found.push(Postmaster {
+                pid,
+                ppid,
+                data_dir: (*data_dir).to_string(),
+            });
         }
     }
     found
 }
 
 #[cfg(unix)]
-fn orphan_still_matches(pid: i32, data_dir: &str, temp_root: &Path) -> bool {
-    let Ok(output) = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,command="])
-        .output()
-    else {
+fn ownership_gone(data_dir: &Path, ppid: i32) -> bool {
+    let lock_path = data_dir.join(LOCK_FILE);
+    if !lock_path.is_file() {
+        return ppid == 1;
+    }
+    let Ok(lock) = std::fs::File::open(&lock_path) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    orphan_postgres_pids(&text, temp_root)
-        .iter()
-        .any(|(candidate, dir)| *candidate == pid && dir == data_dir)
+    match try_lock_exclusive(&lock) {
+        Ok(true) => {
+            let _ = unlock_exclusive(&lock);
+            true
+        }
+        _ => false,
+    }
 }
 
 #[cfg(unix)]
 fn process_alive(pid: i32) -> bool {
     std::process::Command::new("ps")
-        .args(["-o", "pid=", "-p", &pid.to_string()])
+        .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
-        .map(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|state| !state.trim().is_empty() && !state.trim().starts_with('Z'))
+        })
         .unwrap_or(false)
 }
 
@@ -118,24 +156,35 @@ fn wait_for_exit(pid: i32, timeout: Duration) -> bool {
 }
 
 #[cfg(unix)]
+fn still_an_orphan(pid: i32, data_dir: &str, temp_root: &Path) -> bool {
+    ps_listing().is_some_and(|text| {
+        temp_postmasters(&text, temp_root).iter().any(|current| {
+            current.pid == pid
+                && current.data_dir == data_dir
+                && ownership_gone(Path::new(&current.data_dir), current.ppid)
+        })
+    })
+}
+
+#[cfg(unix)]
 fn reap_orphaned_postgres(temp_root: &Path) -> usize {
-    let Ok(output) = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,command="])
-        .output()
-    else {
+    let Some(text) = ps_listing() else {
         return 0;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
     let mut reaped = 0;
-    for (pid, data_dir) in orphan_postgres_pids(&text, temp_root) {
+    for postmaster in temp_postmasters(&text, temp_root) {
+        let (pid, data_dir) = (postmaster.pid, postmaster.data_dir.as_str());
+        if !ownership_gone(Path::new(data_dir), postmaster.ppid) {
+            continue;
+        }
         let stopped =
             signal_process(pid, "INT", false) && wait_for_exit(pid, Duration::from_secs(2));
         let stopped = stopped
-            || (orphan_still_matches(pid, &data_dir, temp_root)
+            || (still_an_orphan(pid, data_dir, temp_root)
                 && signal_process(pid, "TERM", true)
                 && wait_for_exit(pid, Duration::from_secs(1)));
         let stopped = stopped
-            || (orphan_still_matches(pid, &data_dir, temp_root)
+            || (still_an_orphan(pid, data_dir, temp_root)
                 && signal_process(pid, "KILL", false)
                 && wait_for_exit(pid, Duration::from_secs(1)));
         if stopped {
@@ -147,81 +196,207 @@ fn reap_orphaned_postgres(temp_root: &Path) -> usize {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
     use super::*;
+
+    static INSTANCE: AtomicU32 = AtomicU32::new(0);
 
     fn line(ppid: i32, exe: &str, data_dir: &str) -> String {
         format!("1234 {ppid} {exe} -D {data_dir} -k /tmp/x")
     }
 
+    fn scratch(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "pglite-orphan-test-{name}-{}-{}",
+            std::process::id(),
+            INSTANCE.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    fn ppid_of(pid: i32) -> Option<i32> {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "ppid=", "-p", &pid.to_string()])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    }
+
+    struct FakePostmaster {
+        pid: i32,
+        base: PathBuf,
+    }
+
+    impl FakePostmaster {
+        fn start(with_lock_file: bool) -> Option<FakePostmaster> {
+            let base = scratch("fake");
+            let runtime = base.join("pglite-rs-runtime-test/bin");
+            std::fs::create_dir_all(&runtime).unwrap();
+            let source = base.join("fake_postmaster.c");
+            std::fs::write(
+                &source,
+                "#include <signal.h>\n#include <unistd.h>\nint main(void){ signal(SIGINT, SIG_DFL); for(;;) pause(); }\n",
+            )
+            .unwrap();
+            let compiled = std::process::Command::new("cc")
+                .arg("-o")
+                .arg(runtime.join("postgres"))
+                .arg(&source)
+                .status();
+            match compiled {
+                Ok(status) if status.success() => {}
+                _ => {
+                    let _ = std::fs::remove_dir_all(&base);
+                    return None;
+                }
+            }
+            let data = base.join("data");
+            std::fs::create_dir_all(&data).unwrap();
+            if with_lock_file {
+                std::fs::write(data.join(".pglite.lock"), b"").unwrap();
+            }
+
+            let script = format!(
+                "'{}' -D '{}' >/dev/null 2>&1 & echo $!",
+                runtime.join("postgres").display(),
+                data.display()
+            );
+            let output = std::process::Command::new("sh")
+                .args(["-c", &script])
+                .output()
+                .unwrap();
+            let pid: i32 = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse()
+                .unwrap();
+            let fake = FakePostmaster { pid, base };
+            std::thread::sleep(Duration::from_millis(300));
+
+            assert!(process_alive(pid), "fake postmaster must be running");
+            Some(fake)
+        }
+    }
+
+    impl Drop for FakePostmaster {
+        fn drop(&mut self) {
+            let _ = signal_process(self.pid, "KILL", false);
+            std::thread::sleep(Duration::from_millis(50));
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
     #[test]
-    fn matches_only_our_orphans_with_temp_data_dirs() {
+    fn lists_only_our_postmasters_on_temp_data_dirs() {
         let temp = Path::new("/tmp");
         let ours = line(
             1,
             "/tmp/pglite-rs-runtime-0.3.0-abc/bin/postgres",
             "/tmp/data",
         );
-        let foreign = line(1, "/usr/lib/postgresql/bin/postgres", "/tmp/data");
-        let parented = line(
-            500,
+        let adopted = line(
+            7,
             "/tmp/pglite-rs-runtime-0.3.0-abc/bin/postgres",
             "/tmp/data",
         );
+        let foreign = line(1, "/usr/lib/postgresql/bin/postgres", "/tmp/data");
         let home_data = line(
             1,
             "/tmp/pglite-rs-runtime-0.3.0-abc/bin/postgres",
             "/Users/me/.super-muse/store",
         );
-        let text = [ours, foreign, parented, home_data].join("\n");
-        let found = orphan_postgres_pids(&text, temp);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].0, 1234);
-        assert_eq!(found[0].1, "/tmp/data");
+        let text = [ours, foreign, adopted, home_data].join("\n");
+        let found = temp_postmasters(&text, temp);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].pid, 1234);
+        assert_eq!(found[0].data_dir, "/tmp/data");
+        assert_eq!(found[1].ppid, 7);
     }
 
     #[test]
-    fn reaps_a_real_orphaned_fake_postmaster() {
-        let base = std::env::temp_dir().join(format!("pglite-orphan-test-{}", std::process::id()));
-        let runtime = base.join("pglite-rs-runtime-test/bin");
-        std::fs::create_dir_all(&runtime).unwrap();
-        let source = base.join("fake_postmaster.c");
-        std::fs::write(
-            &source,
-            "#include <unistd.h>\nint main(void){ for(;;) pause(); }\n",
-        )
-        .unwrap();
-        let compiled = std::process::Command::new("cc")
-            .arg("-o")
-            .arg(runtime.join("postgres"))
-            .arg(&source)
-            .status();
-        match compiled {
-            Ok(status) if status.success() => {}
-            _ => return,
+    fn ownership_is_the_data_dir_lock_once_it_exists() {
+        let base = scratch("ownership");
+        let unlocked = base.join("unlocked");
+        let locked = base.join("locked");
+        for dir in [&unlocked, &locked] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(".pglite.lock"), b"").unwrap();
         }
-        let data = base.join("data");
-        std::fs::create_dir_all(&data).unwrap();
-
-        let script = format!(
-            "'{}' -D '{}' >/dev/null 2>&1 & echo $!",
-            runtime.join("postgres").display(),
-            data.display()
-        );
-        let output = std::process::Command::new("sh")
-            .args(["-c", &script])
-            .output()
+        let holder = std::fs::OpenOptions::new()
+            .write(true)
+            .open(locked.join(".pglite.lock"))
             .unwrap();
-        let pid: i32 = String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .parse()
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        assert!(try_lock_exclusive(&holder).unwrap());
 
-        assert!(process_alive(pid), "fake postmaster must be running");
-        let reaped = reap_orphaned_postmasters(Some(&base));
-        assert!(reaped >= 1, "expected to reap the orphan");
-        assert!(!process_alive(pid), "orphan must be gone");
+        assert!(ownership_gone(&unlocked, 500));
+        assert!(!ownership_gone(&locked, 1));
 
+        drop(holder);
+        // Closing the holder does not make the lock observable as free at
+        // once while other threads are spawning processes.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !ownership_gone(&locked, 1) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ownership_gone(&locked, 1));
+
+        let legacy = base.join("legacy");
+        assert!(ownership_gone(&legacy, 1));
+        assert!(!ownership_gone(&legacy, 500));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reaps_an_orphan_once_no_live_process_holds_its_lock() {
+        let Some(fake) = FakePostmaster::start(true) else {
+            return;
+        };
+
+        let reaped = reap_orphaned_postmasters(Some(&fake.base));
+        assert!(reaped >= 1, "expected to reap the orphan");
+        assert!(!process_alive(fake.pid), "orphan must be gone");
+    }
+
+    #[test]
+    fn leaves_a_postmaster_with_a_live_owner_alone() {
+        let Some(fake) = FakePostmaster::start(true) else {
+            return;
+        };
+        let owner = std::fs::OpenOptions::new()
+            .write(true)
+            .open(fake.base.join("data").join(".pglite.lock"))
+            .unwrap();
+        assert!(try_lock_exclusive(&owner).unwrap());
+
+        assert_eq!(reap_orphaned_postmasters(Some(&fake.base)), 0);
+        assert!(
+            process_alive(fake.pid),
+            "a postmaster with a live owner must survive"
+        );
+
+        drop(owner);
+    }
+
+    #[test]
+    fn legacy_data_dir_without_a_lock_follows_the_init_parent_rule() {
+        let Some(fake) = FakePostmaster::start(false) else {
+            return;
+        };
+
+        let parented_by_init = ppid_of(fake.pid) == Some(1);
+        let reaped = reap_orphaned_postmasters(Some(&fake.base));
+        if parented_by_init {
+            assert!(reaped >= 1, "expected to reap the init-parented orphan");
+            assert!(!process_alive(fake.pid), "orphan must be gone");
+        } else {
+            assert_eq!(
+                reaped, 0,
+                "a supervisor adopted the orphan; without a lock the rule stays conservative"
+            );
+            assert!(process_alive(fake.pid));
+        }
     }
 }

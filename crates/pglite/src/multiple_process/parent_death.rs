@@ -3,12 +3,15 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 pub(crate) fn arm_pdeathsig(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
+    let host_pid = std::process::id();
     unsafe {
         cmd.pre_exec(|| {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            if libc::getppid() == 1 {
+            // A subreaper adopts orphans, so "parent died first" is a changed
+            // parent, not parent 1.
+            if libc::getppid() != host_pid as libc::pid_t {
                 libc::_exit(1);
             }
             Ok(())

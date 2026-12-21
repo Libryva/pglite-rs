@@ -11,8 +11,9 @@
 //! macOS a forked supervisor holds a pipe whose write end lives in the host
 //! process and kills the postmaster's process group if the host dies. Postmasters
 //! stranded by older hosts or SIGKILL races are reclaimed by
-//! [`reap_orphaned_postmasters`](crate::reap_orphaned_postmasters); abandoned
-//! socket dirs under the OS temp dir persist until the OS cleans them.
+//! [`reap_orphaned_postmasters`](crate::reap_orphaned_postmasters) once no live
+//! process holds the data directory's lock; abandoned socket dirs under the OS
+//! temp dir persist until the OS cleans them.
 
 pub(crate) mod notify;
 mod parent_death;
