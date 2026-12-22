@@ -771,7 +771,16 @@ impl Engine {
             )));
         }
 
-        unsafe { pglite_sys::pgl_startPGlite() };
+        let rc = unsafe {
+            pglite_sys::pgl_native_call(pglite_sys::pgl_start_entry, 0, std::ptr::null_mut())
+        };
+        if rc != 0 {
+            unsafe {
+                pglite_sys::pgl_setPGliteActive(0);
+                pglite_sys::pgl_set_rw_cbs(dead_read_cb, dead_write_cb);
+            }
+            return Err(Error::Boot(format!("engine startup failed: {rc}")));
+        }
 
         IO.with(|io| {
             let mut io = io.borrow_mut();
@@ -782,7 +791,11 @@ impl Engine {
             io.poisoned = None;
         });
         let rc = unsafe {
-            pglite_sys::pgl_process_startup_packet(pglite_sys::pgl_getMyProcPort(), true, true)
+            pglite_sys::pgl_native_call(
+                pglite_sys::pgl_process_startup_entry,
+                0,
+                std::ptr::null_mut(),
+            )
         };
         if rc != 0 {
             unsafe {

@@ -81,4 +81,7 @@ extern "C" {
     pub fn pgl_native_exit(status: c_int) -> !;
     pub fn pgl_native_call(entry: PglMainFn, argc: c_int, argv: *mut *mut c_char) -> c_int;
     pub fn pgl_native_pump() -> c_int;
+
+    pub fn pgl_start_entry(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    pub fn pgl_process_startup_entry(argc: c_int, argv: *mut *mut c_char) -> c_int;
 }

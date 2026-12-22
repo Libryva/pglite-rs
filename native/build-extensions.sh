@@ -93,6 +93,7 @@ build_ext() {
   local libname="$mod.so"
   case "$(uname)" in
     MINGW*|MSYS*) libname="$mod.dll" ;;
+    Darwin*) libname="$mod.dylib" ;;
   esac
   cp "$PREFIX/lib/postgresql/$libname" "$staging/lib/postgresql/"
   if [ -f "$PREFIX/lib/postgresql/lib$mod.a" ]; then

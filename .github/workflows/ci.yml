@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
@@ -21,7 +22,7 @@ jobs:
 
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev libssl-dev patchelf
 
       - name: Engine cache key
         id: cache-key
@@ -35,6 +36,10 @@ jobs:
 
       - name: Build libpglite
         run: ./native/build-libpglite.sh
+
+      - name: Relocate runtime libs
+        shell: bash
+        run: ./native/relocate-runtime.sh native/out
 
       - name: Format check
         run: cargo fmt --all --check
@@ -86,7 +91,7 @@ jobs:
           submodules: true
 
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev libssl-dev postgresql-client
+        run: sudo apt-get update && sudo apt-get install -y bison flex zlib1g-dev libssl-dev patchelf postgresql-client
 
       - name: Enable logical replication on the service container
         run: |
@@ -106,6 +111,10 @@ jobs:
 
       - name: Build libpglite
         run: ./native/build-libpglite.sh
+
+      - name: Relocate runtime libs
+        shell: bash
+        run: ./native/relocate-runtime.sh native/out
 
       - name: Replica tests
         env:

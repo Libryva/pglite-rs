@@ -1,0 +1,39 @@
+diff --git a/src/backend/tcop/postgres.c b/src/backend/tcop/postgres.c
+--- a/src/backend/tcop/postgres.c
++++ b/src/backend/tcop/postgres.c
+@@ -219,11 +219,35 @@
+ 	ClientSocket s;
+ 	struct sockaddr_in *addr;
+ 	MemoryContext oldcontext;
++
++#ifndef WIN32
++	/*
++	 * Native hosts hand this socket to epoll-backed wait event sets; epoll
++	 * rejects regular files and /dev/null with EPERM, which ereports FATAL
++	 * out of pq_init() and kills the host process. Register a real, never
++	 * used socketpair instead of stdout so the wait set adjustment succeeds
++	 * on every platform (kqueue tolerates any ident, epoll does not).
++	 */
++	static int dummy_sock[2] = {-1, -1};
++
++	if (dummy_sock[0] >= 0)
++	{
++		closesocket(dummy_sock[0]);
++		closesocket(dummy_sock[1]);
++	}
++	if (socketpair(AF_UNIX, SOCK_STREAM, 0, dummy_sock) != 0)
++		ereport(FATAL,
++				(errmsg("could not create dummy port socket pair: %m")));
++#endif
+ 
+ 	/* Switch to TopMemoryContext so the Port survives MessageContext resets */
+ 	oldcontext = MemoryContextSwitchTo(TopMemoryContext);
+ 
++#ifdef WIN32
+ 	s.sock = 1;
++#else
++	s.sock = dummy_sock[0];
++#endif
+ 
+ 	/* Set up a valid-looking localhost address */
+ 	memset(&s.raddr, 0, sizeof(s.raddr));

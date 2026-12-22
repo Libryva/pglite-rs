@@ -71,6 +71,30 @@ pgl_native_reset(void)
 	pgl_xlog_fd_reset();
 }
 
+/*
+ * Trampoline entries for the boot stages that run outside backend_main:
+ * any ereport that rethrows to the top level (for example a failed pq_init
+ * or an unusable HBA file) must unwind into pgl_native_call's frame and
+ * come back as a status code instead of calling the real exit() and
+ * killing the host process.
+ */
+int
+pgl_start_entry(int argc, char **argv)
+{
+	(void) argc;
+	(void) argv;
+	pgl_startPGlite();
+	return 0;
+}
+
+int
+pgl_process_startup_entry(int argc, char **argv)
+{
+	(void) argc;
+	(void) argv;
+	return pgl_process_startup_packet((struct Port *) MyProcPort, true, true);
+}
+
 int
 pgl_native_pump(void)
 {

@@ -64,9 +64,20 @@ fn main() {
     println!("cargo:engine_features={engine_features}");
     println!("cargo:engine_target={target}");
 
+    // Watch the source artifacts too: a rebuild of libpglite.a must relink
+    // every test binary, not just refresh the prepared copies.
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir.join("libpglite.a").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        lib_dir.join("pglite-runtime.tar").display()
+    );
     let link_dir = prepare_static_lib(&lib_dir);
     let runtime_tar = prepare_runtime_tar(&lib_dir);
-    let artifact_fp = compute_artifact_fingerprint(&link_dir.join("libpglite.a"), &runtime_tar);
+    let artifact_fp =
+        compute_artifact_fingerprint(&patch_digest, &engine_features, &target, &lib_dir);
     println!("cargo:artifact_fingerprint={artifact_fp}");
     println!("cargo:runtime_tar={}", runtime_tar.display());
     println!(
@@ -74,6 +85,13 @@ fn main() {
         runtime_tar.display()
     );
 
+    // The prepared artifacts change whenever the native scripts rerun; watch
+    // them so test binaries are always relinked against the current engine.
+    println!(
+        "cargo:rerun-if-changed={}",
+        link_dir.join("libpglite.a").display()
+    );
+    println!("cargo:rerun-if-changed={}", runtime_tar.display());
     println!("cargo:rustc-link-search=native={}", link_dir.display());
     println!("cargo:rustc-link-lib=static:+whole-archive=pglite");
 
@@ -787,19 +805,50 @@ fn compute_native_patch_digest() -> String {
     hex
 }
 
-fn compute_artifact_fingerprint(static_lib: &Path, runtime_tar: &Path) -> String {
+/// Stable identity of the prepared engine, derived from the engine inputs
+/// (version, source, patches, enabled features, glue sources) instead of the
+/// artifact bytes: archive and tar metadata differ on every rebuild, and a
+/// fingerprint that changes per rebuild would re-extract the runtime into a
+/// fresh temp directory on every build.
+fn compute_artifact_fingerprint(
+    patch_digest: &str,
+    engine_features: &str,
+    target: &str,
+    lib_dir: &Path,
+) -> String {
     let mut hasher = Sha256::new();
-    for path in [static_lib, runtime_tar] {
-        let mut f = File::open(path).unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
-        let mut buf = [0u8; 64 * 1024];
-        loop {
-            let n = f.read(&mut buf).expect("read artifact for fingerprint");
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
+    for part in [
+        PG_VERSION,
+        PG_MAJOR,
+        PG_SOURCE_COMMIT,
+        ENGINE_TAG,
+        patch_digest,
+        engine_features,
+        target,
+    ] {
+        hasher.update(part.as_bytes());
         hasher.update(b"|");
+    }
+    // The glue sources sit beside the artifacts in a development checkout and
+    // are baked into the packaged artifacts elsewhere.
+    let mut sources: Vec<PathBuf> = match lib_dir.parent() {
+        Some(dir) => std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.is_file() && path.extension().is_some_and(|ext| ext == "c" || ext == "h")
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    sources.sort();
+    for source in sources {
+        hasher.update(b"src:");
+        hasher.update(source.file_name().unwrap_or_default().as_encoded_bytes());
+        if let Ok(bytes) = std::fs::read(&source) {
+            hasher.update(&bytes);
+        }
     }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(64);

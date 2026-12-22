@@ -616,7 +616,7 @@ fn parent_death_kills_postmaster() {
 
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        if unsafe { libc::kill(postmaster, 0) } != 0 {
+        if unix_process_dead(postmaster) {
             break;
         }
         assert!(
@@ -626,6 +626,25 @@ fn parent_death_kills_postmaster() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A killed child still answers `kill(pid, 0)` until it is reaped, and
+/// minimal container inits (PID 1 = `sleep`) never reap orphans. Read the
+/// kernel's process state instead: `Z` means SIGKILL was delivered.
+#[cfg(target_os = "linux")]
+fn unix_process_dead(pid: i32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => {
+            let after_comm = stat.rfind(')').map(|i| &stat[i + 2..]);
+            after_comm.and_then(|rest| rest.chars().next()) != Some('Z')
+        }
+        Err(_) => true,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn unix_process_dead(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) != 0 }
 }
 
 #[test]

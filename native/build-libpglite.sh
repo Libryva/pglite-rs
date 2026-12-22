@@ -27,6 +27,36 @@ fi
 BUILD="$OUT/build"
 PREFIX="$OUT/install"
 
+# Linux: build self-contained static OpenSSL + zstd (distro libcrypto.a drags
+# in jitterentropy/zstd externals on some architectures; source builds keep
+# the merged engine self-contained).
+if [ "$(uname)" = "Linux" ] && [ ! -f "$OUT/openssl/lib/libcrypto.a" ]; then
+  OV=3.5.4
+  OARCH="$(uname -m)"
+  case "$OARCH" in aarch64) OTARGET=linux-aarch64 ;; *) OTARGET=linux-x86_64 ;; esac
+  mkdir -p "$OUT/openssl-src" "$OUT/openssl"
+  curl -sSL -o "$OUT/openssl.tar.gz" \
+    "https://github.com/openssl/openssl/releases/download/openssl-$OV/openssl-$OV.tar.gz"
+  tar -C "$OUT/openssl-src" --strip-components=1 -xzf "$OUT/openssl.tar.gz"
+  (cd "$OUT/openssl-src" && ./Configure no-shared no-tests no-docs no-zstd \
+     "$OTARGET" --prefix="$OUT/openssl" > /dev/null && \
+   make -j"$(nproc)" > /dev/null 2>&1 && make install_sw > /dev/null 2>&1)
+  [ -f "$OUT/openssl/lib/libcrypto.a" ] || { echo "FATAL: OpenSSL source build failed" >&2; exit 1; }
+fi
+ZSTD_STATIC=""
+if [ "$(uname)" = "Linux" ]; then
+  if [ ! -f "$OUT/zstd/lib/libzstd.a" ]; then
+    ZV=1.5.7
+    mkdir -p "$OUT/zstd-src" "$OUT/zstd/lib"
+    curl -sSL -o "$OUT/zstd.tar.gz" \
+      "https://github.com/facebook/zstd/releases/download/v$ZV/zstd-$ZV.tar.gz"
+    tar -C "$OUT/zstd-src" --strip-components=1 -xzf "$OUT/zstd.tar.gz"
+    (cd "$OUT/zstd-src/lib" && make -j"$(nproc)" libzstd.a > /dev/null 2>&1) || true
+    cp "$OUT/zstd-src/lib/libzstd.a" "$OUT/zstd/lib/libzstd.a" 2>/dev/null || true
+  fi
+  [ -f "$OUT/zstd/lib/libzstd.a" ] && ZSTD_STATIC="$OUT/zstd/lib/libzstd.a"
+fi
+
 mkdir -p "$BUILD" "$PREFIX"
 
 for p in "$ROOT"/native/patches/*.patch; do
@@ -123,7 +153,7 @@ if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
     OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
     [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] && OPENSSL_STATIC="$OPENSSL_PREFIX/lib/libcrypto.a"
   else
-    for candidate in "$("$CC" -print-file-name=libcrypto.a 2>/dev/null)" /usr/lib/*/libcrypto.a /usr/lib/libcrypto.a /usr/local/lib/libcrypto.a; do
+    for candidate in "$OUT/openssl/lib/libcrypto.a" "$("$CC" -print-file-name=libcrypto.a 2>/dev/null)" /usr/lib/*/libcrypto.a /usr/lib/libcrypto.a /usr/local/lib/libcrypto.a; do
       if [ -n "$candidate" ] && [ -f "$candidate" ]; then
         OPENSSL_STATIC="$candidate"
         break
@@ -133,6 +163,16 @@ if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
   if [ -z "$OPENSSL_STATIC" ]; then
     echo "FATAL: static libcrypto.a not found (required by statically linked pgcrypto); install OpenSSL development files, point PGLITE_OPENSSL_ROOT at a prefix with include/ and lib/, or set PGLITE_SKIP_STATIC_EXT=1" >&2
     exit 1
+  fi
+  if [ -n "${PGLITE_OPENSSL_ROOT:-}" ]; then
+    OPENSSL_PREFIX="$PGLITE_OPENSSL_ROOT"
+  elif [ "$(uname)" = "Darwin" ]; then
+    OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
+  elif [ -n "${OPENSSL_STATIC:-}" ]; then
+    OPENSSL_PREFIX="$(dirname "$(dirname "$OPENSSL_STATIC")")"
+  fi
+  if [ -n "${OPENSSL_PREFIX:-}" ] && [ "$(uname)" != "Darwin" ]; then
+    PG_CONFIGURE_EXTRA="${PG_CONFIGURE_EXTRA:-} --with-includes=$OPENSSL_PREFIX/include --with-libs=$OPENSSL_PREFIX/lib"
   fi
   "$ROOT/native/build-extensions.sh" pgcrypto pgvector pg_trgm unaccent
   "$ROOT/native/build-extensions.sh" --static pgcrypto pgvector pg_trgm unaccent
@@ -175,9 +215,14 @@ else
       if command -v cygpath >/dev/null 2>&1; then a="$(cygpath -m "$a")"; fi
       echo "addlib $a"
     done
+    [ -n "$ZSTD_STATIC" ] && echo "addlib $ZSTD_STATIC"
     echo "save"
     echo "end"
   } | ar -M && mv -f libpglite.a "$OUT/libpglite.a")
+  # Distro static libcrypto drags in the jitterentropy entropy source; drop
+  # that member so the merged engine stays self-contained (OpenSSL falls back
+  # to its remaining entropy sources).
+  ar d "$OUT/libpglite.a" libdefault-lib-seed_src_jitter.o 2>/dev/null || true
 fi
 
 EXE=""
