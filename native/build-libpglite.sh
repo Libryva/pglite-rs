@@ -35,12 +35,23 @@ if [ "$(uname)" = "Linux" ] && [ ! -f "$OUT/openssl/lib/libcrypto.a" ]; then
   OARCH="$(uname -m)"
   case "$OARCH" in aarch64) OTARGET=linux-aarch64 ;; *) OTARGET=linux-x86_64 ;; esac
   mkdir -p "$OUT/openssl-src" "$OUT/openssl"
-  curl -sSL -o "$OUT/openssl.tar.gz" \
-    "https://github.com/openssl/openssl/releases/download/openssl-$OV/openssl-$OV.tar.gz"
-  tar -C "$OUT/openssl-src" --strip-components=1 -xzf "$OUT/openssl.tar.gz"
-  (cd "$OUT/openssl-src" && ./Configure no-shared no-tests no-docs no-zstd \
-     "$OTARGET" --prefix="$OUT/openssl" > /dev/null && \
-   make -j"$(nproc)" > /dev/null 2>&1 && make install_sw > /dev/null 2>&1)
+  curl -sSfL -o "$OUT/openssl.tar.gz" \
+    "https://github.com/openssl/openssl/releases/download/openssl-$OV/openssl-$OV.tar.gz" || \
+  curl -sSfL -o "$OUT/openssl.tar.gz" \
+    "https://www.openssl.org/source/openssl-$OV.tar.gz" || {
+    echo "FATAL: OpenSSL $OV download failed from both mirrors" >&2; exit 1;
+  }
+  [ "$(wc -c < "$OUT/openssl.tar.gz")" -gt 1000000 ] || { echo "FATAL: OpenSSL tarball too small" >&2; exit 1; }
+  rm -rf "$OUT/openssl-src"
+  mkdir -p "$OUT/openssl-src"
+  tar -C "$OUT/openssl-src" --strip-components=1 -xzf "$OUT/openssl.tar.gz" || { echo "FATAL: OpenSSL tar extract failed" >&2; exit 1; }
+  if ! (cd "$OUT/openssl-src" && ./Configure no-shared no-tests no-docs no-zstd \
+     "$OTARGET" --prefix="$OUT/openssl" > "$OUT/openssl-configure.log" 2>&1 && \
+   make -j"$(nproc)" > "$OUT/openssl-make.log" 2>&1 && make install_sw >> "$OUT/openssl-make.log" 2>&1); then
+    echo "FATAL: OpenSSL source build failed; last log lines:" >&2
+    tail -25 "$OUT/openssl-configure.log" "$OUT/openssl-make.log" 2>/dev/null >&2
+    exit 1
+  fi
   [ -f "$OUT/openssl/lib/libcrypto.a" ] || { echo "FATAL: OpenSSL source build failed" >&2; exit 1; }
 fi
 ZSTD_STATIC=""
