@@ -52,7 +52,16 @@ if [ "$(uname)" = "Linux" ] && [ ! -f "$OUT/openssl/lib/libcrypto.a" ]; then
     tail -25 "$OUT/openssl-configure.log" "$OUT/openssl-make.log" 2>/dev/null >&2
     exit 1
   fi
-  [ -f "$OUT/openssl/lib/libcrypto.a" ] || { echo "FATAL: OpenSSL source build failed" >&2; exit 1; }
+  [ -f "$OUT/openssl/lib/libcrypto.a" ] || [ -f "$OUT/openssl/lib64/libcrypto.a" ] || {
+    echo "FATAL: OpenSSL source build failed; libcrypto.a not found after install" >&2
+    echo "--- openssl install tree:" >&2
+    find "$OUT/openssl" -name "libcrypto*" 2>/dev/null | head -5 >&2
+    echo "--- configure log tail:" >&2
+    tail -8 "$OUT/openssl-configure.log" 2>/dev/null >&2
+    echo "--- make log tail:" >&2
+    tail -12 "$OUT/openssl-make.log" 2>/dev/null >&2
+    exit 1
+  }
 fi
 ZSTD_STATIC=""
 if [ "$(uname)" = "Linux" ]; then
@@ -164,7 +173,7 @@ if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
     OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
     [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] && OPENSSL_STATIC="$OPENSSL_PREFIX/lib/libcrypto.a"
   else
-    for candidate in "$OUT/openssl/lib/libcrypto.a" "$("$CC" -print-file-name=libcrypto.a 2>/dev/null)" /usr/lib/*/libcrypto.a /usr/lib/libcrypto.a /usr/local/lib/libcrypto.a; do
+    for candidate in "$OUT/openssl/lib/libcrypto.a" "$OUT/openssl/lib64/libcrypto.a" "$("$CC" -print-file-name=libcrypto.a 2>/dev/null)" /usr/lib/*/libcrypto.a /usr/lib/libcrypto.a /usr/local/lib/libcrypto.a; do
       if [ -n "$candidate" ] && [ -f "$candidate" ]; then
         OPENSSL_STATIC="$candidate"
         break
