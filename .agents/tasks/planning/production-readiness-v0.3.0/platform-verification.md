@@ -66,3 +66,34 @@ evidence of what ran before the deferral.
 | `x86_64-unknown-linux-gnu` (reaper unit tests only) | `linux-dev3` via `hc` (proved: hostname `android-dev3`, whoami `dev3`, Ubuntu 24.04.5, kernel 7.0.0-1021-aws, hc 0.1.23) | PASS | `crates/pglite/src/orphan.rs` compiled standalone with the two lock helpers copied verbatim from `engine.rs` (`rustc` 1.100.1): 5 passed / 0 failed directly, and 5 passed / 0 failed under a process that sets `PR_SET_CHILD_SUBREAPER` — the environment in which the old code failed with "expected to reap the orphan" (reproduced on this machine 2026-12-21 before the fix) |
 | `x86_64-unknown-linux-gnu` (engine lanes) | `linux-dev3` | PENDING | build dependencies now available without root in `~/pglite-verify-20261221/deps` (bison, flex, m4, patchelf, pkg-config, libssl-dev, zlib1g-dev, extracted with `dpkg -x` from a private apt state); engine build and full test lanes not run yet |
 | `x86_64-pc-windows-gnu` | owner's Windows PC | DEFERRED | owner direction 2026-12-21; PC also offline (Tailscale `offline`) |
+
+## 2026-12-22 — Linux ARM64 verified on the owner's Docker Ubuntu; boot death fixed
+
+Environment: owner's macOS Docker Desktop, container `pglite-ubuntu`,
+`ubuntu:latest` arm64 (24.04 base), rustc 1.100.1 stable, 1 GB shm, root.
+Fresh clone of `feat/v0.3.0-production-readiness` @ `b97af03` + the fix set
+under test. This doubles as the `aarch64-unknown-linux-gnu` owned-device
+gate (hosted `ubuntu-24.04-arm` remains the second Linux ARM leg).
+
+- Engine: build exit 0 from scratch, including source-built static OpenSSL
+  3.5.4 + zstd 1.5.7 (distro `libcrypto.a` drags in jitterentropy/zstd
+  externals on arm64; the merged engine archive is self-contained).
+- Lanes: relocate 0, fmt 0, clippy `-D warnings` 0, workspace tests all
+  green after relocate (the single earlier failure was the known
+  missing-relocate `logical_backup` NotFound), multiprocess 12 passed /
+  0 failed, socket gateway 0, orm 0, extension build 0, extension tests 0.
+- ROOT CAUSE of the boot death: upstream `initDummyPort` used stdout
+  (fd 1) as the dummy client socket. macOS kqueue registers any ident;
+  Linux epoll rejects regular files and /dev/null with EPERM → ereport
+  FATAL inside pq_init → top-level longjmp → `exit(100)` killed the host
+  because pgl_startPGlite ran outside any trampoline frame. Diagnosed
+  with gdb (catch syscall exit_group) on the container.
+- Fixes: patch `0018-dummy-port-socketpair-native` (real AF_UNIX
+  socketpair; WIN32 keeps fd 1); `pgl_start_entry` /
+  `pgl_process_startup_entry` trampoline entries wrap the boot stages so
+  startup FATALs become `Err(Boot)` instead of process death (also fixes
+  the latent HBA-load host death on every platform);
+  `parent_death_kills_postmaster` reads `/proc/<pid>/stat` state since a
+  zombie answers `kill(pid, 0)` and container PID 1 never reaps orphans.
+- macOS re-certification with the same tree: all 11 lane steps exit 0,
+  workspace 102 passed / 0 failed.

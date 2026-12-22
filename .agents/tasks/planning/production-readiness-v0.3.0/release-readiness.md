@@ -4,7 +4,9 @@ Status: **IN PROGRESS** (2026-12-19). `[x]` means verified on macOS ARM64 with
 recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 `[ ]` means not verified. Windows/Linux legs require the owner's machines
 (Rule: OS-specific work runs on the matching machine). Per-target evidence and
-its limits are in `platform-verification.md`. Windows is deferred (owner
+its limits are in `platform-verification.md`. Tracking issue:
+Libryva/pglite-rs#2 (milestone `v0.3.0`, attached to PR #1) — the crate family is
+published to crates.io only when that milestone reaches 100%. Windows is deferred (owner
 direction 2026-12-21): macOS and Linux are the primary devices, so Windows
 lines below are parked rather than pending.
 
