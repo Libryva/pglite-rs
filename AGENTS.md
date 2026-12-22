@@ -29,6 +29,10 @@ This is the authoritative instruction file for this repository
   `x86_64-pc-windows-gnu`. The crate exists so embedded PostgreSQL works
   on all of them; a target that only builds on its own platform's runner
   is not done.
+- Priority (owner direction, 2026-12-21): macOS and Linux are the primary
+  devices. Windows verification and release payloads are deferred until the
+  owner re-prioritizes them — Windows stays a declared first-class target
+  and keeps its code, but no Windows lane holds up a release meanwhile.
 - Verify on the target itself: host passes never prove another platform.
   Run the target's test slice (workspace tests on the host target; the
   Windows GNU test lane in `release.yml`) and say plainly which targets

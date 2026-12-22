@@ -160,10 +160,10 @@ main(int argc, char **argv)
 		out_len = total;
 	}
 
-	rc = ProcessStartupPacket(pgl_getMyProcPort(), true, true);
+	rc = pgl_process_startup_packet(pgl_getMyProcPort(), true, true);
 	if (rc != 0)
 	{
-		fprintf(stderr, "FAIL: ProcessStartupPacket rc=%d\n", rc);
+		fprintf(stderr, "FAIL: pgl_process_startup_packet rc=%d\n", rc);
 		return 1;
 	}
 	pgl_sendConnData();

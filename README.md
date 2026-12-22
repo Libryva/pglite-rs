@@ -51,6 +51,9 @@ db.close().await?;
 - No external server in single-process mode.
 - Async API that does not require a specific runtime.
 - Unix socket URI for SQLx, SeaORM, Diesel, and other Postgres clients.
+- Loopback TCP URI with SCRAM-SHA-256 authentication for clients that
+  cannot use Unix sockets (Windows, containerized tools, libpq-linked
+  ORMs like Diesel).
 - Optional multi-process mode for concurrent sessions.
 - Optional logical-replication consumer.
 
@@ -58,13 +61,59 @@ db.close().await?;
 
 | Feature | Enables |
 | --- | --- |
-| `socket` | Default feature. Adds `PGlite::unix_uri()` on Unix. |
+| `socket` | Default feature. Adds `PGlite::unix_uri()` on Unix (implies `tcp-gateway`). |
+| `tcp-gateway` | Adds `PGlite::tcp_uri()`: loopback TCP listener with SCRAM-SHA-256 auth. |
 | `multiple-process` | Adds `PGlite::open_multi_process()` and `MultiProcessOptions`. |
 | `replica` | Adds logical replication types and `Replica::start()`. |
 | `pgvector` | Bundled pgvector extension. |
 | `pgcrypto` | Bundled pgcrypto extension. |
 | `icu` | ICU locale provider. |
 | `full` | Enables all optional features. |
+
+## Benchmarks
+
+`cargo bench --features pgvector --bench engine` runs the Criterion micro
+benchmarks (point query, cached point query, vector kNN) and prints one-shot
+startup/insert/resource figures; the first open in a new process also pays
+runtime extraction for the current version.
+
+## Runtime management
+
+The native runtime is extracted once per version into a fingerprinted
+directory (system temp dir by default) and shared by every process. Choose
+a location with `PGliteOptions::with_runtime_dir` (or `PGLITE_RUNTIME_DIR`),
+and manage extracted copies explicitly:
+
+```rust
+let valid = pglite::verify_runtime(None)?;          // full manifest verification
+let removed = pglite::cleanup_unused_runtimes(None)?; // skips in-use runtimes
+```
+
+Extraction is cross-process locked, staged uniquely, promoted atomically,
+recorded in a cryptographic manifest, and self-repairs a corrupted runtime
+on the next open.
+
+## Query helpers and maintenance
+
+```rust
+let affected = db.exec_affected("UPDATE users SET admin = true").await?;
+let row = db.query_one("SELECT count(*) FROM users", &[]).await?;
+let maybe = db.query_opt("SELECT name FROM users WHERE id = $1", &[&7]).await?;
+let mut stream = db.query_stream("SELECT id FROM users", &[]).await?;
+while let Some(row) = stream.next() {
+    let row = row?;
+}
+let rows = db.query_cached("SELECT name FROM users WHERE id = $1", &[&7]).await?;
+db.set_guc("work_mem", "16MB").await?;
+let value = db.get_guc("work_mem").await?;
+db.vacuum_analyze().await?;
+db.checkpoint().await?;
+let stats = db.stats().await?;
+```
+
+`query_cached` reuses a bounded cache of named prepared statements
+(in-process mode; multi-process sessions bypass it). `set_guc` validates the
+parameter against `pg_settings` and rejects unknown or restart-only ones.
 
 ## Transactions
 
@@ -78,7 +127,7 @@ If a transaction is dropped before `commit()` or `rollback()`, it rolls back.
 
 ## ORMs
 
-Use the Unix socket URI:
+Use the Unix socket URI on Unix:
 
 ```rust
 let db = pglite::PGlite::open("./data").await?;
@@ -99,6 +148,21 @@ use pglite::{MultiProcessOptions, PGlite};
 let db = PGlite::open_multi_process("./data", MultiProcessOptions::default()).await?;
 let uri = db.unix_uri().await?;
 ```
+
+Where Unix sockets are unavailable (Windows) or the client is libpq-linked
+(Diesel via `pq-sys`), use the loopback TCP URI instead:
+
+```rust
+let db = pglite::PGlite::open("./data").await?;
+let uri = db.tcp_uri().await?; // postgresql://user:<generated>@127.0.0.1:<port>/db
+```
+
+The listener binds `127.0.0.1` only, authenticates every connection with
+SCRAM-SHA-256 (a random per-gateway password carried in the URI), and admits
+one session at a time. In single-process mode use pool size `1`; other
+clients wait until the current session disconnects. Diesel's `PgConnection`
+links `libpq` (`pq-sys`) at build time, so consumers need libpq available
+(e.g. `libpq-dev` on Linux, the PostgreSQL client library on macOS/Windows).
 
 ## LISTEN / NOTIFY
 

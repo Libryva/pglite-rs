@@ -7,7 +7,28 @@
 //! [`super-pglite-rs`](https://crates.io/crates/super-pglite-rs) crate unless you need the
 //! raw engine entry points.
 
+// Shared with build.rs via include!; the library itself only uses it in tests.
+#[allow(dead_code)]
+mod target_support;
+
 use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
+#[allow(unused_imports)]
+use libz_sys as _;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_aarch64_apple_darwin as _;
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_aarch64_unknown_linux_gnu as _;
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_apple_darwin as _;
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_pc_windows_gnu as _;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[allow(unused_imports)]
+use super_pglite_rs_lib_x86_64_unknown_linux_gnu as _;
 
 #[repr(C)]
 pub struct Port {
@@ -40,7 +61,13 @@ extern "C" {
     pub fn pgl_backend_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
 
     pub fn pgl_getMyProcPort() -> *mut Port;
-    pub fn ProcessStartupPacket(port: *mut Port, ssl_done: bool, gss_done: bool) -> c_int;
+    pub fn pgl_process_startup_packet(port: *mut Port, ssl_done: bool, gss_done: bool) -> c_int;
+    pub fn ProcessStartupPacket(
+        port: *mut Port,
+        ssl_done: bool,
+        gss_done: bool,
+        cancel_req: *mut c_void,
+    ) -> c_int;
     pub fn pgl_sendConnData();
 
     pub fn PostgresMainLoopOnce();
@@ -54,4 +81,7 @@ extern "C" {
     pub fn pgl_native_exit(status: c_int) -> !;
     pub fn pgl_native_call(entry: PglMainFn, argc: c_int, argv: *mut *mut c_char) -> c_int;
     pub fn pgl_native_pump() -> c_int;
+
+    pub fn pgl_start_entry(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    pub fn pgl_process_startup_entry(argc: c_int, argv: *mut *mut c_char) -> c_int;
 }

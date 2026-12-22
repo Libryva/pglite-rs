@@ -1,3 +1,5 @@
+diff --git a/pglite/src/pglitec/pglitec.c b/pglite/src/pglitec/pglitec.c
+index 61573d9ea9..700ba9c269 100644
 --- a/pglite/src/pglitec/pglitec.c
 +++ b/pglite/src/pglitec/pglitec.c
 @@ -16,17 +16,52 @@
@@ -66,7 +68,7 @@
  }
  
  int pgl_setPGliteActive(int newValue) {
-@@ -425,6 +462,7 @@
+@@ -426,6 +463,7 @@ pgl_set_rw_cbs(pgl_read_t read_cb, pgl_write_t write_cb) {
  }
  
  int EMSCRIPTEN_KEEPALIVE pgl_fcntl(int __fd, int __cmd, ...) {
@@ -74,7 +76,7 @@
  	if (!is_pglite_active) {
  		va_list ap;
  		void *arg;
-@@ -433,7 +471,8 @@
+@@ -434,7 +472,8 @@ int EMSCRIPTEN_KEEPALIVE pgl_fcntl(int __fd, int __cmd, ...) {
  		va_end(ap);
  		return fcntl(__fd, __cmd, arg);
  	}
@@ -84,7 +86,7 @@
  	return 0;
  }
  
-@@ -491,12 +530,92 @@
+@@ -492,11 +531,83 @@ int EMSCRIPTEN_KEEPALIVE pgl_connect(int socket, const struct sockaddr *address,
  	return 0;
  }
  
@@ -96,16 +98,9 @@
  };
 +#endif
 +
-+#ifdef _WIN32
-+/* ============ STATIC EXTENSION REGISTRY (Windows) =============
-+*
-+* PE DLLs cannot late-bind to symbols of an arbitrary host executable the
-+* way ELF dlopen does, so extension modules linked statically into the
-+* engine archive register their symbol tables here and the patched
-+* win32 dlopen/dlsym resolve them without LoadLibrary.
-+*/
-+#define PGL_STATIC_EXT_MAX 8
- 
++/* ============ STATIC EXTENSION REGISTRY (all platforms) ============= */
++#define PGL_STATIC_EXT_MAX 16
++
 +typedef struct PglStaticExt {
 +    const char *name;
 +    const char *const *symbol_names;
@@ -172,8 +167,6 @@
 +pgl_ext_dlclose(void *handle) {
 +    return pgl_ext_handle_index(handle) >= 0;
 +}
-+#endif
-+
+ 
  int EMSCRIPTEN_KEEPALIVE pgl_poll(struct pollfd fds[], ssize_t nfds, int timeout) {
  	if (!is_pglite_active) {
- 		extern int pgl_native_poll(void *fds, unsigned long nfds, int timeout);

@@ -1,0 +1,118 @@
+diff --git a/src/backend/utils/fmgr/dfmgr.c b/src/backend/utils/fmgr/dfmgr.c
+index 1366521f47..468e1d6bf6 100644
+--- a/src/backend/utils/fmgr/dfmgr.c
++++ b/src/backend/utils/fmgr/dfmgr.c
+@@ -68,6 +68,12 @@ static DynamicFileList *file_tail = NULL;
+ 
+ char	   *Dynamic_library_path;
+ 
++#ifdef __PGLITE__
++extern void *pgl_ext_dlopen(const char *file);
++extern void *pgl_ext_dlsym(void *handle, const char *symbol);
++extern int	pgl_ext_dlclose(void *handle);
++#endif
++
+ static void *internal_load_library(const char *libname);
+ pg_noreturn static void incompatible_module_error(const char *libname,
+ 												  const Pg_abi_values *module_magic_data);
+@@ -125,7 +131,11 @@ load_external_function(const char *filename, const char *funcname,
+ 		*filehandle = lib_handle;
+ 
+ 	/* Look up the function within the library. */
+-	retval = dlsym(lib_handle, funcname);
++#ifdef __PGLITE__
++	retval = pgl_ext_dlsym(lib_handle, funcname);
++	if (retval == NULL)
++#endif
++		retval = dlsym(lib_handle, funcname);
+ 
+ 	if (retval == NULL && signalNotFound)
+ 		ereport(ERROR,
+@@ -170,6 +180,14 @@ load_file(const char *filename, bool restricted)
+ void *
+ lookup_external_function(void *filehandle, const char *funcname)
+ {
++#ifdef __PGLITE__
++	{
++		void	   *retval = pgl_ext_dlsym(filehandle, funcname);
++
++		if (retval != NULL)
++			return retval;
++	}
++#endif
+ 	return dlsym(filehandle, funcname);
+ }
+ 
+@@ -203,6 +221,72 @@ internal_load_library(const char *libname)
+ 		 file_scanner = file_scanner->next)
+ 		;
+ 
++#ifdef __PGLITE__
++	if (file_scanner == NULL)
++	{
++		void	   *static_handle = pgl_ext_dlopen(libname);
++
++		if (static_handle != NULL)
++		{
++			for (file_scanner = file_list;
++				 file_scanner != NULL && file_scanner->handle != static_handle;
++				 file_scanner = file_scanner->next)
++				;
++			if (file_scanner != NULL)
++				return file_scanner->handle;
++
++			file_scanner = (DynamicFileList *)
++				malloc(offsetof(DynamicFileList, filename) + strlen(libname) + 1);
++			if (file_scanner == NULL)
++				ereport(ERROR,
++						(errcode(ERRCODE_OUT_OF_MEMORY),
++						 errmsg("out of memory")));
++
++			MemSet(file_scanner, 0, offsetof(DynamicFileList, filename));
++			strcpy(file_scanner->filename, libname);
++			file_scanner->handle = static_handle;
++			file_scanner->next = NULL;
++
++			magic_func = (PGModuleMagicFunction)
++				pgl_ext_dlsym(static_handle, PG_MAGIC_FUNCTION_NAME_STRING);
++			if (magic_func)
++			{
++				const Pg_magic_struct *magic_data_ptr = (*magic_func) ();
++
++				if (magic_data_ptr->len != sizeof(Pg_magic_struct) ||
++					memcmp(&magic_data_ptr->abi_fields, &magic_data,
++						   sizeof(Pg_abi_values)) != 0)
++				{
++					Pg_magic_struct module_magic_data = *magic_data_ptr;
++
++					free(file_scanner);
++					incompatible_module_error(libname, &module_magic_data.abi_fields);
++				}
++				file_scanner->magic = magic_data_ptr;
++			}
++			else
++			{
++				free(file_scanner);
++				ereport(ERROR,
++						(errmsg("incompatible library \"%s\": missing magic block",
++								libname)));
++			}
++
++			PG_init = (PG_init_t) pgl_ext_dlsym(static_handle, "_PG_init");
++			if (PG_init)
++				(*PG_init) ();
++
++			if (file_list == NULL)
++				file_list = file_scanner;
++			else
++				file_tail->next = file_scanner;
++			file_tail = file_scanner;
++
++			return file_scanner->handle;
++		}
++	}
++#endif
++
+ 	if (file_scanner == NULL)
+ 	{
+ 		/*

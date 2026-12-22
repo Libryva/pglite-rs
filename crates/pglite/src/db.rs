@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -13,11 +13,11 @@ use postgres_protocol::message::backend::Message;
 use postgres_protocol::message::frontend;
 use postgres_types::{IsNull, ToSql, Type};
 
-use crate::engine::{Engine, EngineCommand};
+use crate::engine::{BootFailure, Engine, EngineCommand, EngineLifecycle, EngineState};
 use crate::error::Error;
 use crate::row::{Column, Row};
 
-static OPEN: AtomicBool = AtomicBool::new(false);
+static INPROCESS_STATE: AtomicU8 = AtomicU8::new(EngineState::Uninitialized as u8);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LocaleProvider {
@@ -33,6 +33,17 @@ pub struct PGliteOptions {
     pub relaxed_durability: bool,
     pub start_params: Vec<String>,
     pub locale_provider: LocaleProvider,
+    pub runtime_dir: Option<std::path::PathBuf>,
+}
+
+impl PGliteOptions {
+    /// Selects where the native runtime is extracted. Overrides the
+    /// `PGLITE_RUNTIME_DIR` environment variable; the default is a
+    /// version-fingerprinted directory under the system temp dir.
+    pub fn with_runtime_dir(mut self, runtime_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.runtime_dir = Some(runtime_dir.into());
+        self
+    }
 }
 
 impl Default for PGliteOptions {
@@ -43,6 +54,7 @@ impl Default for PGliteOptions {
             relaxed_durability: false,
             start_params: Vec::new(),
             locale_provider: LocaleProvider::default(),
+            runtime_dir: None,
         }
     }
 }
@@ -51,16 +63,25 @@ static BOOTED: AtomicBool = AtomicBool::new(false);
 pub(crate) struct CloseOnDrop {
     cmd_tx: mpsc::Sender<EngineCommand>,
     handle: std::sync::Mutex<Option<JoinHandle<()>>>,
+    lifecycle: Arc<EngineLifecycle>,
 }
 
 impl Drop for CloseOnDrop {
     fn drop(&mut self) {
-        let (reply, _rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(EngineCommand::Close { reply });
-        if let Some(handle) = self.handle.lock().unwrap().take() {
+        let mut slot = self.handle.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = slot.take() {
+            let (reply, _rx) = oneshot::channel();
+            let _ = self.cmd_tx.send(EngineCommand::Close { reply });
             let _ = handle.join();
+            let final_state = match self.lifecycle.state() {
+                EngineState::Poisoned => EngineState::Poisoned,
+                _ => {
+                    self.lifecycle.set_state(EngineState::Closed);
+                    EngineState::Closed
+                }
+            };
+            INPROCESS_STATE.store(final_state as u8, Ordering::SeqCst);
         }
-        OPEN.store(false, Ordering::SeqCst);
     }
 }
 
@@ -71,21 +92,55 @@ pub(crate) type ListenerMap = HashMap<String, Vec<(u64, NotificationCallback)>>;
 pub(crate) enum Backend {
     InProcess {
         cmd_tx: mpsc::Sender<EngineCommand>,
-        _close: Arc<CloseOnDrop>,
+        lifecycle: Arc<EngineLifecycle>,
+        close: Arc<CloseOnDrop>,
     },
     #[cfg(feature = "multiple-process")]
     MultiProcess(Arc<crate::multiple_process::pool::Pool>),
 }
 
 impl Backend {
+    pub(crate) fn state(&self) -> EngineState {
+        match self {
+            Backend::InProcess { lifecycle, .. } => lifecycle.state(),
+            #[cfg(feature = "multiple-process")]
+            Backend::MultiProcess(pool) => {
+                if pool.server.is_closed() {
+                    EngineState::Closed
+                } else {
+                    EngineState::Ready
+                }
+            }
+        }
+    }
+
     pub(crate) async fn roundtrip(&self, wire: Vec<u8>) -> Result<Vec<u8>, Error> {
         match self {
-            Backend::InProcess { cmd_tx, .. } => {
+            Backend::InProcess {
+                cmd_tx, lifecycle, ..
+            } => {
+                match lifecycle.state() {
+                    EngineState::Poisoned => {
+                        return Err(Error::Poisoned(
+                            lifecycle
+                                .poison_reason()
+                                .unwrap_or_else(|| "engine is poisoned".into()),
+                        ));
+                    }
+                    EngineState::Closing | EngineState::Closed | EngineState::Uninitialized => {
+                        return Err(Error::Closed);
+                    }
+                    EngineState::Initializing | EngineState::Ready => {}
+                }
                 let (reply, rx) = oneshot::channel();
                 cmd_tx
                     .send(EngineCommand::Exec { wire, reply })
                     .map_err(|_| Error::Closed)?;
-                rx.await.map_err(|_| Error::Closed)?
+                let res = rx.await.map_err(|_| Error::Closed)?;
+                if lifecycle.state() == EngineState::Poisoned {
+                    INPROCESS_STATE.store(EngineState::Poisoned as u8, Ordering::SeqCst);
+                }
+                res
             }
             #[cfg(feature = "multiple-process")]
             Backend::MultiProcess(pool) => pool.roundtrip(wire).await,
@@ -94,9 +149,16 @@ impl Backend {
 
     pub(crate) fn fire_and_forget(&self, wire: Vec<u8>) {
         match self {
-            Backend::InProcess { cmd_tx, .. } => {
-                let (reply, _rx) = oneshot::channel();
-                let _ = cmd_tx.send(EngineCommand::Exec { wire, reply });
+            Backend::InProcess {
+                cmd_tx, lifecycle, ..
+            } => {
+                if matches!(
+                    lifecycle.state(),
+                    EngineState::Ready | EngineState::Initializing
+                ) {
+                    let (reply, _rx) = oneshot::channel();
+                    let _ = cmd_tx.send(EngineCommand::Exec { wire, reply });
+                }
             }
             #[cfg(feature = "multiple-process")]
             Backend::MultiProcess(pool) => pool.fire_and_forget(wire),
@@ -105,13 +167,41 @@ impl Backend {
 
     pub(crate) async fn close(&self) -> Result<(), Error> {
         match self {
-            Backend::InProcess { cmd_tx, .. } => {
+            Backend::InProcess {
+                cmd_tx,
+                lifecycle,
+                close,
+            } => {
+                let handle = close
+                    .handle
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                let Some(handle) = handle else {
+                    return Ok(());
+                };
+                if lifecycle.state() != EngineState::Poisoned {
+                    lifecycle.set_state(EngineState::Closing);
+                    INPROCESS_STATE.store(EngineState::Closing as u8, Ordering::SeqCst);
+                }
                 let (reply, rx) = oneshot::channel();
-                cmd_tx
-                    .send(EngineCommand::Close { reply })
-                    .map_err(|_| Error::Closed)?;
+                let _ = cmd_tx.send(EngineCommand::Close { reply });
                 let _ = rx.await;
-                OPEN.store(false, Ordering::SeqCst);
+                if handle.join().is_err() {
+                    lifecycle.mark_poisoned("engine thread panicked during shutdown");
+                    INPROCESS_STATE.store(EngineState::Poisoned as u8, Ordering::SeqCst);
+                    return Err(Error::Shutdown(
+                        "engine thread panicked during shutdown".into(),
+                    ));
+                }
+                let final_state = match lifecycle.state() {
+                    EngineState::Poisoned => EngineState::Poisoned,
+                    _ => {
+                        lifecycle.set_state(EngineState::Closed);
+                        EngineState::Closed
+                    }
+                };
+                INPROCESS_STATE.store(final_state as u8, Ordering::SeqCst);
                 Ok(())
             }
             #[cfg(feature = "multiple-process")]
@@ -141,6 +231,9 @@ pub struct PGlite {
     live_triggers: Arc<std::sync::Mutex<HashMap<(u32, u32), usize>>>,
     #[cfg(all(unix, feature = "socket"))]
     gateway: Arc<std::sync::Mutex<Option<crate::socket::SocketGateway>>>,
+    #[cfg(feature = "tcp-gateway")]
+    tcp_gateway: Arc<std::sync::Mutex<Option<crate::gateway::TcpGateway>>>,
+    pub(crate) statement_cache: Arc<std::sync::Mutex<crate::api::StatementCache>>,
     _temp_dir: Option<Arc<TempDataDir>>,
 }
 
@@ -156,6 +249,9 @@ impl PGlite {
             live_triggers: Arc::new(std::sync::Mutex::new(HashMap::new())),
             #[cfg(all(unix, feature = "socket"))]
             gateway: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(feature = "tcp-gateway")]
+            tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
+            statement_cache: Arc::new(std::sync::Mutex::new(crate::api::StatementCache::new())),
             _temp_dir: None,
         }
     }
@@ -218,7 +314,7 @@ impl PGlite {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_nanos()
         ));
         Self::open_inner(
@@ -235,10 +331,18 @@ impl PGlite {
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_nanos()
         ));
         Self::open_inner(dir.clone(), Some(Arc::new(TempDataDir(dir))), options).await
+    }
+
+    pub fn state(&self) -> EngineState {
+        self.backend.state()
+    }
+
+    pub fn inprocess_state() -> EngineState {
+        EngineState::from_u8(INPROCESS_STATE.load(Ordering::SeqCst))
     }
 
     async fn open_inner(
@@ -246,23 +350,48 @@ impl PGlite {
         temp_dir: Option<Arc<TempDataDir>>,
         options: PGliteOptions,
     ) -> Result<PGlite, Error> {
-        if OPEN.swap(true, Ordering::SeqCst) {
-            return Err(Error::AlreadyOpen);
+        Engine::validate_data_dir_version(&data_dir)?;
+        if let Err(prev) = INPROCESS_STATE.compare_exchange(
+            EngineState::Uninitialized as u8,
+            EngineState::Initializing as u8,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            return match EngineState::from_u8(prev) {
+                EngineState::Initializing | EngineState::Ready | EngineState::Closing => {
+                    Err(Error::AlreadyOpen)
+                }
+                _ => Err(Error::ReopenUnsupported),
+            };
         }
-        if BOOTED.swap(true, Ordering::SeqCst) {
-            OPEN.store(false, Ordering::SeqCst);
+        if BOOTED.load(Ordering::SeqCst) {
+            INPROCESS_STATE.store(EngineState::Closed as u8, Ordering::SeqCst);
             return Err(Error::ReopenUnsupported);
         }
-        let (cmd_tx, handle, boot_rx) = Engine::spawn(data_dir.clone(), options);
+
+        let lifecycle = Arc::new(EngineLifecycle::new(EngineState::Initializing));
+        let spawned = match Engine::spawn(data_dir.clone(), options, lifecycle.clone()) {
+            Ok(parts) => parts,
+            Err(e) => {
+                INPROCESS_STATE.store(EngineState::Uninitialized as u8, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
+        let (cmd_tx, handle, boot_rx) = (spawned.cmd_tx, spawned.handle, spawned.boot_rx);
         match boot_rx.await {
             Ok(Ok(())) => {
+                BOOTED.store(true, Ordering::SeqCst);
+                INPROCESS_STATE.store(EngineState::Ready as u8, Ordering::SeqCst);
+                let close = Arc::new(CloseOnDrop {
+                    cmd_tx: cmd_tx.clone(),
+                    handle: std::sync::Mutex::new(Some(handle)),
+                    lifecycle: lifecycle.clone(),
+                });
                 let db = PGlite {
                     backend: Backend::InProcess {
-                        _close: Arc::new(CloseOnDrop {
-                            cmd_tx: cmd_tx.clone(),
-                            handle: std::sync::Mutex::new(Some(handle)),
-                        }),
                         cmd_tx,
+                        lifecycle,
+                        close,
                     },
                     data_dir: Arc::new(data_dir),
                     tx_lock: Arc::new(Mutex::new(())),
@@ -271,18 +400,35 @@ impl PGlite {
                     live_triggers: Arc::new(std::sync::Mutex::new(HashMap::new())),
                     #[cfg(all(unix, feature = "socket"))]
                     gateway: Arc::new(std::sync::Mutex::new(None)),
+                    #[cfg(feature = "tcp-gateway")]
+                    tcp_gateway: Arc::new(std::sync::Mutex::new(None)),
+                    statement_cache: Arc::new(std::sync::Mutex::new(
+                        crate::api::StatementCache::new(),
+                    )),
                     _temp_dir: temp_dir,
                 };
                 db.sweep_live_views().await?;
                 Ok(db)
             }
-            Ok(Err(e)) => {
-                OPEN.store(false, Ordering::SeqCst);
-                Err(e)
+            Ok(Err(BootFailure {
+                error,
+                entered_native,
+            })) => {
+                let _ = handle.join();
+                if entered_native {
+                    BOOTED.store(true, Ordering::SeqCst);
+                    INPROCESS_STATE.store(EngineState::Poisoned as u8, Ordering::SeqCst);
+                } else {
+                    INPROCESS_STATE.store(EngineState::Uninitialized as u8, Ordering::SeqCst);
+                }
+                Err(error)
             }
             Err(_) => {
-                OPEN.store(false, Ordering::SeqCst);
-                Err(Error::Boot("engine thread died during boot".into()))
+                let _ = handle.join();
+                BOOTED.store(true, Ordering::SeqCst);
+                lifecycle.mark_poisoned("engine thread died during boot");
+                INPROCESS_STATE.store(EngineState::Poisoned as u8, Ordering::SeqCst);
+                Err(Error::Poisoned("engine thread died during boot".into()))
             }
         }
     }
@@ -313,7 +459,7 @@ impl PGlite {
         let token = self.next_listener.fetch_add(1, Ordering::SeqCst);
         self.listeners
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(channel.to_lowercase())
             .or_default()
             .push((token, Box::new(callback)));
@@ -325,7 +471,7 @@ impl PGlite {
     pub async fn unlisten_token(&self, channel: &str, token: u64) -> Result<(), Error> {
         let _guard = self.tx_lock.lock().await;
         let empty = {
-            let mut listeners = self.listeners.lock().unwrap();
+            let mut listeners = self.listeners.lock().unwrap_or_else(|e| e.into_inner());
             let key = channel.to_lowercase();
             if let Some(entries) = listeners.get_mut(&key) {
                 entries.retain(|(t, _)| *t != token);
@@ -394,7 +540,7 @@ impl PGlite {
         self.exec_unlocked("CHECKPOINT").await?;
         let file = std::fs::File::create(dest.as_ref())?;
         let mut builder = tar::Builder::new(file);
-        builder.append_dir_all(".", self.data_dir.as_ref())?;
+        append_data_dir_entries(&mut builder, self.data_dir.as_ref(), self.data_dir.as_ref())?;
         builder.finish()?;
         Ok(())
     }
@@ -432,7 +578,7 @@ impl PGlite {
             .await?;
         self.listeners
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&channel.to_lowercase());
         Ok(())
     }
@@ -443,7 +589,19 @@ impl PGlite {
 
     pub async fn shutdown(&self) -> Result<(), Error> {
         #[cfg(all(unix, feature = "socket"))]
-        drop(self.gateway.lock().unwrap().take());
+        drop(
+            self.gateway
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
+        #[cfg(feature = "tcp-gateway")]
+        drop(
+            self.tcp_gateway
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
         let _guard = self.tx_lock.lock().await;
         self.backend.close().await
     }
@@ -454,16 +612,52 @@ impl PGlite {
         if let Some(uri) = self.connection_uri() {
             return Ok(uri);
         }
-        if let Some(gateway) = self.gateway.lock().unwrap().as_ref() {
+        if let Some(gateway) = self
+            .gateway
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             return Ok(gateway.uri().to_string());
         }
         let fresh = self.start_gateway().await?;
-        let mut slot = self.gateway.lock().unwrap();
+        let mut slot = self.gateway.lock().unwrap_or_else(|e| e.into_inner());
         let gateway = slot.get_or_insert(fresh);
         Ok(gateway.uri().to_string())
     }
 
-    #[cfg(all(unix, feature = "socket"))]
+    #[cfg(feature = "tcp-gateway")]
+    pub async fn tcp_uri(&self) -> Result<String, Error> {
+        if let Some(gateway) = self
+            .tcp_gateway
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            return Ok(gateway.uri().to_string());
+        }
+        let fresh = self.start_tcp_gateway().await?;
+        let mut slot = self.tcp_gateway.lock().unwrap_or_else(|e| e.into_inner());
+        let gateway = slot.get_or_insert(fresh);
+        Ok(gateway.uri().to_string())
+    }
+
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
+    pub(crate) async fn gateway_identity(&self) -> Result<(String, String, String), Error> {
+        let rows = self
+            .query(
+                "SELECT current_setting('server_version'), current_user, current_database()",
+                &[],
+            )
+            .await?;
+        Ok((
+            rows[0].get::<&str>(0)?.to_string(),
+            rows[0].get::<&str>(1)?.to_string(),
+            rows[0].get::<&str>(2)?.to_string(),
+        ))
+    }
+
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
     pub(crate) fn gateway_parts(
         &self,
     ) -> (Backend, Arc<Mutex<()>>, Arc<std::sync::Mutex<ListenerMap>>) {
@@ -516,6 +710,16 @@ impl PGlite {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
+        let (response, columns) = self.query_wire(via, sql, params).await?;
+        crate::api::decode_rows(columns, &response)
+    }
+
+    pub(crate) async fn query_wire(
+        &self,
+        via: Via<'_>,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<(Vec<u8>, Arc<Vec<Column>>), Error> {
         let mut wire = BytesMut::new();
         frontend::parse("", sql, std::iter::empty(), &mut wire)
             .map_err(|e| Error::Protocol(e.to_string()))?;
@@ -561,18 +765,15 @@ impl PGlite {
 
         let response = self.route(via, wire.to_vec()).await?;
         self.process_response(&response)?;
+        Ok((response, Arc::new(columns)))
+    }
 
-        let columns = Arc::new(columns);
-        let mut rows = Vec::new();
-        let mut buf = BytesMut::from(&response[..]);
-        while let Some(message) =
-            Message::parse(&mut buf).map_err(|e| Error::Protocol(e.to_string()))?
-        {
-            if let Message::DataRow(body) = message {
-                rows.push(Row::new(columns.clone(), body)?);
-            }
-        }
-        Ok(rows)
+    pub(crate) fn is_multi_process(&self) -> bool {
+        self.backend.is_multi_process()
+    }
+
+    pub(crate) fn fire_and_forget(&self, wire: Vec<u8>) {
+        self.backend.fire_and_forget(wire);
     }
 
     pub(crate) fn live_triggers(&self) -> &std::sync::Mutex<HashMap<(u32, u32), usize>> {
@@ -680,7 +881,10 @@ impl PGlite {
         let rows = self
             .query_with_types(&select, &all_params, &all_types)
             .await?;
-        Ok(rows[0].get::<&str>(0)?.to_string())
+        rows.first()
+            .ok_or_else(|| Error::Protocol("format($1, ...) returned no row".into()))?
+            .get::<&str>(0)
+            .map(str::to_string)
     }
 
     pub(crate) async fn lock_for_transaction(&self) -> futures::lock::MutexGuard<'_, ()> {
@@ -708,7 +912,7 @@ impl PGlite {
         self.backend.roundtrip(wire).await
     }
 
-    #[cfg(all(unix, feature = "socket"))]
+    #[cfg(any(all(unix, feature = "socket"), feature = "tcp-gateway"))]
     pub(crate) fn dispatch_notifications_to(
         listeners: &std::sync::Mutex<ListenerMap>,
         response: &[u8],
@@ -720,7 +924,11 @@ impl PGlite {
                     continue;
                 };
                 let channel = channel.to_lowercase();
-                if let Some(callbacks) = listeners.lock().unwrap().get(&channel) {
+                if let Some(callbacks) = listeners
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&channel)
+                {
                     for (_, callback) in callbacks {
                         callback(payload);
                     }
@@ -729,7 +937,7 @@ impl PGlite {
         }
     }
 
-    fn process_response(&self, response: &[u8]) -> Result<(), Error> {
+    pub(crate) fn process_response(&self, response: &[u8]) -> Result<(), Error> {
         let mut buf = BytesMut::from(response);
         while let Some(message) =
             Message::parse(&mut buf).map_err(|e| Error::Protocol(e.to_string()))?
@@ -747,7 +955,12 @@ impl PGlite {
                         .message()
                         .map_err(|e| Error::Protocol(e.to_string()))?
                         .to_string();
-                    if let Some(callbacks) = self.listeners.lock().unwrap().get(&channel) {
+                    if let Some(callbacks) = self
+                        .listeners
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(&channel)
+                    {
                         for (_, callback) in callbacks {
                             callback(&payload);
                         }
@@ -759,7 +972,7 @@ impl PGlite {
         Ok(())
     }
 
-    fn parse_describe(response: &[u8]) -> Result<(Vec<Type>, Vec<Column>), Error> {
+    pub(crate) fn parse_describe(response: &[u8]) -> Result<(Vec<Type>, Vec<Column>), Error> {
         let mut param_types = Vec::new();
         let mut columns = Vec::new();
         let mut buf = BytesMut::from(response);
@@ -791,4 +1004,35 @@ impl PGlite {
         }
         Ok((param_types, columns))
     }
+}
+
+fn append_data_dir_entries(
+    builder: &mut tar::Builder<std::fs::File>,
+    root: &Path,
+    current: &Path,
+) -> Result<(), Error> {
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if current == root
+            && matches!(
+                name.to_str(),
+                Some(".pglite.lock" | "postmaster.pid" | "postmaster.opts")
+            )
+        {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| Error::Boot(e.to_string()))?;
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            builder.append_dir(rel, &path)?;
+            append_data_dir_entries(builder, root, &path)?;
+        } else if ft.is_file() {
+            builder.append_path_with_name(&path, rel)?;
+        }
+    }
+    Ok(())
 }

@@ -15,8 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Windows is deferred (owner direction 2026-12-21); its steps below
+        # stay for when it returns.
         include:
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -24,8 +26,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: windows-2022
-            target: x86_64-pc-windows-gnu
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf input
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: true
 
@@ -47,18 +47,22 @@ jobs:
 
       - name: Set up MSYS2 (Windows)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
-          msystem: UCRT64
+          msystem: MINGW64
           path-type: inherit
-          pacboy: toolchain:p zlib:p clang:p libunwind:p
           install: bison flex make perl git diffutils zstd
 
+      - name: Engine cache key
+        id: cache-key
+        shell: bash
+        run: echo "pg_rev=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
       - name: Cache engine build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: native/out
-          key: engine-${{ matrix.target }}-${{ hashFiles('native/build-libpglite.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/patches/*', '.gitmodules') }}
+          key: engine-${{ matrix.target }}-${{ steps.cache-key.outputs.pg_rev }}-${{ hashFiles('native/build-libpglite.sh', 'native/relocate-runtime.sh', 'native/pglite_native.c', 'native/pglite_native.h', 'native/pglite_reset.c', 'native/pglite_static_ext.c', 'native/patches/*', '.gitmodules') }}
 
       - name: Build libpglite (Unix)
         if: runner.os != 'Windows'
@@ -67,7 +71,28 @@ jobs:
       - name: Build libpglite (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: CC=gcc ./native/build-libpglite.sh
+        run: |
+          if [ -x /c/mingw64/bin/gcc.exe ]; then
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
+          fi
+          gcc --version
+          if [ ! -f /tmp/win-zlib/lib/libz.a ]; then
+            cargo fetch --manifest-path Cargo.toml
+            zmanifest="$(cargo metadata --format-version 1 --manifest-path Cargo.toml | grep -oE '"manifest_path":"[^"]*libz-sys[^"]*Cargo\.toml"' | head -n1 | sed 's/"manifest_path":"\(.*\)"/\1/; s/\\\\/\//g')"
+            zdir="$(cygpath -u "${zmanifest%Cargo.toml}")src/zlib"
+            rm -rf /tmp/win-zlib && mkdir -p /tmp/win-zlib/include /tmp/win-zlib/lib
+            zroot="$(cygpath -m /tmp/win-zlib)"
+            cp "$zdir/zlib.h" "$zdir/zconf.h" /tmp/win-zlib/include/
+            for src_c in "$zdir"/*.c; do
+              obj="/tmp/win-zlib/$(basename "$src_c" .c).o"
+              gcc -O2 -DSTDC -I"$zdir" -c "$src_c" -o "$obj"
+            done
+            ar rcs /tmp/win-zlib/lib/libz.a /tmp/win-zlib/*.o
+          fi
+          zroot="$(cygpath -m /tmp/win-zlib)"
+          export PG_CONFIGURE_EXTRA="--with-includes=$zroot/include --with-libs=$zroot/lib"
+          CC=gcc ./native/build-libpglite.sh
 
       - name: Relocate runtime libs (Unix)
         if: runner.os != 'Windows'
@@ -77,7 +102,12 @@ jobs:
       - name: Relocate runtime libs (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: ./native/relocate-runtime.sh native/out
+        run: |
+          if [ -x /c/mingw64/bin/gcc.exe ]; then
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
+          fi
+          ./native/relocate-runtime.sh native/out
 
       - name: Build extensions (Unix)
         if: runner.os != 'Windows'
@@ -87,16 +117,19 @@ jobs:
 
       - name: Tests (Unix)
         if: runner.os != 'Windows'
-        run: cargo test --workspace
+        run: |
+          cargo test --workspace
+          cargo test -p super-pglite-rs --features multiple-process --test multiprocess
+          cargo test -p super-pglite-rs --features socket --test socket_gateway
+          cargo test -p super-pglite-rs --features pgcrypto,pgvector --test extensions
 
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        shell: msys2 {0}
+        shell: powershell
         timeout-minutes: 20
         run: |
-          rustup target add x86_64-pc-windows-gnullvm
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=clang
-          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnullvm
+          rustup target add x86_64-pc-windows-gnu
+          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnu
 
       - name: Stage + verify lib-crate payload (Unix)
         if: runner.os != 'Windows'
@@ -111,18 +144,26 @@ jobs:
           libdir="$RUNNER_TEMP/pglite-zst"
           mkdir -p "$libdir"
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
-          PGLITE_LIB_DIR="$libdir" cargo build -p super-pglite-rs --tests
+          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite-rs --test pg18_engine --test crud
 
-      - name: Stage lib-crate payload (Windows)
+      - name: Stage + verify lib-crate payload (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
+          if [ -x /c/mingw64/bin/gcc.exe ]; then
+            export PATH="/usr/bin:/c/mingw64/bin:/bin:$PATH"
+            export MAKE=/usr/bin/make
+          fi
           mkdir -p stage
           zstd -19 -q -o stage/libpglite.a.zst native/out/libpglite.a
           zstd -19 -q -o stage/pglite-runtime.tar.zst native/out/pglite-runtime.tar
           ls -l stage/
+          libdir="$(cygpath -m "$RUNNER_TEMP")/pglite-zst"
+          mkdir -p "$libdir"
+          cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
+          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite-rs --target x86_64-pc-windows-gnu --test pg18_engine --test cross_platform_paths --test crud
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: lib-${{ matrix.target }}
           path: stage/
@@ -134,16 +175,16 @@ jobs:
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: lib-*
           path: staged
 
       - name: Stage payloads into lib crates
         run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-gnu; do
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             mkdir -p "crates/lib-$target/lib"
             cp staged/lib-$target/* "crates/lib-$target/lib/"
           done
@@ -172,7 +213,7 @@ jobs:
             echo "::error::failed to publish $pkg $ver after retries"
             return 1
           }
-          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-gnu; do
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             publish "super-pglite-rs-lib-$target" --allow-dirty --no-verify
           done
           publish super-pglite-rs-sys --no-verify

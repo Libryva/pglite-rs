@@ -30,8 +30,17 @@ pgl_native_setup(void)
 #ifndef _WIN32
 	if (postmaster_alive_fds[0] == -1)
 	{
-		pipe(postmaster_alive_fds);
-		fcntl(postmaster_alive_fds[0], F_SETFL, O_NONBLOCK);
+		if (pipe(postmaster_alive_fds) == 0)
+		{
+			int flags = fcntl(postmaster_alive_fds[0], F_GETFL, 0);
+			if (flags >= 0)
+				(void) fcntl(postmaster_alive_fds[0], F_SETFL, flags | O_NONBLOCK);
+		}
+		else
+		{
+			postmaster_alive_fds[0] = -1;
+			postmaster_alive_fds[1] = -1;
+		}
 	}
 #endif
 }
@@ -39,6 +48,19 @@ pgl_native_setup(void)
 void
 pgl_native_reset(void)
 {
+#ifndef _WIN32
+	if (postmaster_alive_fds[0] >= 0)
+	{
+		close(postmaster_alive_fds[0]);
+		postmaster_alive_fds[0] = -1;
+	}
+	if (postmaster_alive_fds[1] >= 0)
+	{
+		close(postmaster_alive_fds[1]);
+		postmaster_alive_fds[1] = -1;
+	}
+#endif
+	pgl_tramp_top = -1;
 	IsUnderPostmaster = false;
 	IsPostmasterEnvironment = false;
 	whereToSendOutput = 1;
@@ -49,11 +71,37 @@ pgl_native_reset(void)
 	pgl_xlog_fd_reset();
 }
 
+/*
+ * Trampoline entries for the boot stages that run outside backend_main:
+ * any ereport that rethrows to the top level (for example a failed pq_init
+ * or an unusable HBA file) must unwind into pgl_native_call's frame and
+ * come back as a status code instead of calling the real exit() and
+ * killing the host process.
+ */
+int
+pgl_start_entry(int argc, char **argv)
+{
+	(void) argc;
+	(void) argv;
+	pgl_startPGlite();
+	return 0;
+}
+
+int
+pgl_process_startup_entry(int argc, char **argv)
+{
+	(void) argc;
+	(void) argv;
+	return pgl_process_startup_packet((struct Port *) MyProcPort, true, true);
+}
+
 int
 pgl_native_pump(void)
 {
 	int			jumped;
 
+	if (pgl_tramp_top + 1 >= PGL_TRAMP_MAX)
+		return -2;
 	pgl_tramp_top++;
 	jumped = sigsetjmp(pgl_tramp[pgl_tramp_top], 1);
 	if (jumped != 0)

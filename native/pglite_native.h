@@ -31,7 +31,8 @@ void clear_setitimer(void);
 int pgl_backend_main(int argc, char **argv);
 
 struct Port *pgl_getMyProcPort(void);
-int ProcessStartupPacket(struct Port *port, bool ssl_done, bool gss_done);
+int pgl_process_startup_packet(struct Port *port, bool ssl_done, bool gss_done);
+int ProcessStartupPacket(struct Port *port, bool ssl_done, bool gss_done, void *cancel_req);
 void pgl_sendConnData(void);
 
 void PostgresMainLoopOnce(void);
@@ -45,5 +46,9 @@ void pgl_native_setup(void);
 void pgl_native_exit(int status);
 int pgl_native_call(int (*entry)(int, char **), int argc, char **argv);
 int pgl_native_pump(void);
+
+/* Trampoline-wrapped boot stages (see pglite_reset.c) */
+int pgl_start_entry(int argc, char **argv);
+int pgl_process_startup_entry(int argc, char **argv);
 
 #endif
