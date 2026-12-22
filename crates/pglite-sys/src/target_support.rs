@@ -17,20 +17,20 @@ pub(crate) fn unsupported_target_message(
 ) -> Option<String> {
     if os == "windows" && target_env == "msvc" {
         return Some(format!(
-            "super-pglite does not support Windows MSVC target `{target}`. \
+            "super-pglite-rs does not support Windows MSVC target `{target}`. \
              Use the supported Tier 1 GNU toolchain target `x86_64-pc-windows-gnu` \
              (`rustup target add x86_64-pc-windows-gnu`)."
         ));
     }
     if os == "windows" && target_env == "gnu" && abi == "llvm" {
         return Some(format!(
-            "super-pglite Tier 2 target `{target}` (gnullvm) is not verified for default builds. \
+            "super-pglite-rs Tier 2 target `{target}` (gnullvm) is not verified for default builds. \
              Use `x86_64-pc-windows-gnu`, or set PGLITE_ALLOW_UNSUPPORTED_TARGET=1 with PGLITE_LIB_DIR for testing."
         ));
     }
     if os == "linux" && target_env == "musl" {
         return Some(format!(
-            "super-pglite does not support Linux musl target `{target}`. \
+            "super-pglite-rs does not support Linux musl target `{target}`. \
              Supported Linux targets are `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`."
         ));
     }
@@ -39,7 +39,7 @@ pub(crate) fn unsupported_target_message(
 
 pub(crate) fn generic_unsupported_target_message(target: &str) -> String {
     format!(
-        "super-pglite does not support target `{target}`. \
+        "super-pglite-rs does not support target `{target}`. \
          Supported Tier 1 targets: aarch64-apple-darwin, x86_64-apple-darwin, \
          x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-gnu."
     )

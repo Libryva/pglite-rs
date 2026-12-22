@@ -1,4 +1,4 @@
-# FFI Safety & Native Engine Lifecycle Audit (`super-pglite v0.3.0`)
+# FFI Safety & Native Engine Lifecycle Audit (`super-pglite-rs v0.3.0`)
 
 Date: 2026-12-15
 Engine: PostgreSQL 18.7 (`REL_18_7-pglite` @ `ab4b4ca1`)
@@ -38,6 +38,6 @@ Implemented explicit `EngineState`:
 
 ## 3. Verification Evidence
 
-- Unit tests (`cargo test -p super-pglite --lib`): `ffi_callbacks_trap_null_and_zero_lengths` (zero-len, null buffer poison, dead callbacks) and `engine_round_trip_off_thread` PASS.
+- Unit tests (`cargo test -p super-pglite-rs --lib`): `ffi_callbacks_trap_null_and_zero_lengths` (zero-len, null buffer poison, dead callbacks) and `engine_round_trip_off_thread` PASS.
 - Integration test (`crates/pglite/tests/ffi_safety.rs`): verifies pre-C PG17 failure recovery, `AlreadyOpen`, SQL error/`longjmp` recovery in `Ready` state, idempotent `shutdown`/`close`, `ReopenUnsupported`, and restoration of `TZ` & `current_dir` PASS.
 - Native C sanitizer check (`clang -fsanitize=address,undefined` on macOS ARM64): verified `pgl_native_call(NULL, ...)`, 100x `pgl_native_setup`/`pgl_native_reset` FD lifecycle cycles, and bounded `PGL_TRAMP_MAX` overflow returning `-2` with zero ASan/UBSan diagnostics (`ASAN_UBSAN_TRAMP_OK`).

@@ -4,7 +4,7 @@
 //! The build script links a prebuilt static `libpglite.a` (downloaded from this
 //! repository's GitHub releases, built locally via `native/build-libpglite.sh`,
 //! or pointed to with `PGLITE_LIB_DIR`). Use the safe
-//! [`super-pglite`](https://crates.io/crates/super-pglite) crate unless you need the
+//! [`super-pglite-rs`](https://crates.io/crates/super-pglite-rs) crate unless you need the
 //! raw engine entry points.
 
 // Shared with build.rs via include!; the library itself only uses it in tests.
@@ -16,19 +16,19 @@ use libc::{c_char, c_int, c_void, size_t, ssize_t, FILE};
 use libz_sys as _;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[allow(unused_imports)]
-use super_pglite_lib_aarch64_apple_darwin as _;
+use super_pglite_rs_lib_aarch64_apple_darwin as _;
 #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
 #[allow(unused_imports)]
-use super_pglite_lib_aarch64_unknown_linux_gnu as _;
+use super_pglite_rs_lib_aarch64_unknown_linux_gnu as _;
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 #[allow(unused_imports)]
-use super_pglite_lib_x86_64_apple_darwin as _;
+use super_pglite_rs_lib_x86_64_apple_darwin as _;
 #[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "gnu"))]
 #[allow(unused_imports)]
-use super_pglite_lib_x86_64_pc_windows_gnu as _;
+use super_pglite_rs_lib_x86_64_pc_windows_gnu as _;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 #[allow(unused_imports)]
-use super_pglite_lib_x86_64_unknown_linux_gnu as _;
+use super_pglite_rs_lib_x86_64_unknown_linux_gnu as _;
 
 #[repr(C)]
 pub struct Port {

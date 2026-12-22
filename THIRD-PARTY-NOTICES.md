@@ -1,8 +1,8 @@
 # Third-Party Notices
 
-This repository (`super-pglite`) distributes software and prebuilt native artifacts incorporating the following third-party components:
+This repository (`super-pglite-rs`) distributes software and prebuilt native artifacts incorporating the following third-party components:
 
-## super-pglite
+## super-pglite-rs
 - **License**: MIT License (`LICENSE`)
 - **Attribution**: Derived from `Midwess/pglite-rs` (Copyright (c) 2026 Midwess).
 
@@ -19,7 +19,7 @@ This repository (`super-pglite`) distributes software and prebuilt native artifa
 ## zlib
 - **Component**: Compression library (`libz-sys` static build)
 - **License**: zlib License (MIT / Apache-2.0 for `libz-sys` bindings)
-- **Usage**: Statically linked into `super-pglite-sys` to satisfy PostgreSQL compression dependencies without requiring system zlib development headers.
+- **Usage**: Statically linked into `super-pglite-rs-sys` to satisfy PostgreSQL compression dependencies without requiring system zlib development headers.
 
 ## OpenSSL (optional `pgcrypto` feature)
 - **Component**: OpenSSL (`libcrypto`)

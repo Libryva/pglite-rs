@@ -1,11 +1,11 @@
-# Release Readiness Checklist — super-pglite v0.3.0
+# Release Readiness Checklist — super-pglite-rs v0.3.0
 
 Status: **IN PROGRESS** (2026-12-19). `[x]` means verified on macOS ARM64 with
 recorded evidence in `.agents/tasks/planning/production-readiness-v0.3.0/`;
 `[ ]` means not verified. Windows/Linux legs require the owner's machines
 (Rule: OS-specific work runs on the matching machine). Per-target evidence and
 its limits are in `platform-verification.md`. Tracking issue:
-Libryva/super-pglite#2 (milestone `v0.3.0`, attached to PR #1) — the crate family is
+Libryva/pglite-rs#2 (milestone `v0.3.0`, attached to PR #1) — the crate family is
 published to crates.io only when that milestone reaches 100%. Windows is deferred (owner
 direction 2026-12-21): macOS and Linux are the primary devices, so Windows
 lines below are parked rather than pending.
@@ -79,5 +79,5 @@ lines below are parked rather than pending.
 - [ ] `release.yml` proven for the current build layout: the matrix and publish loops now cover the four macOS and Linux targets only (880c4d7) and the static `libcrypto.a` lookup accepts a prefix and every Linux architecture (2865aa3), but the workflow has never been run for this layout.
 - [ ] Hosted-runner policy for this repository decided by the owner (`ci.yml` triggers, and whether the four release payloads may be built on hosted runners — today the only route to Linux ARM64). Any push to `release`, including the merge of the pull request, starts the four-target `release` build.
 - [ ] Tag `v0.3.0` cut on `release` and the tag-gated publish workflow run.
-- [ ] `super-pglite` family published to crates.io (needs the owner's token as the `CARGO_REGISTRY_TOKEN` repository secret; none visible 2026-12-19).
+- [ ] `super-pglite-rs` family published to crates.io (needs the owner's token as the `CARGO_REGISTRY_TOKEN` repository secret; none visible 2026-12-19).
 - [ ] Downstream pin cutover in the consuming application.

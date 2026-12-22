@@ -20,7 +20,7 @@ import sys
 meta_path, out_path, root = sys.argv[1], sys.argv[2], sys.argv[3]
 meta = json.load(open(meta_path))
 workspace_version = next(
-    p["version"] for p in meta["packages"] if p["name"] == "super-pglite"
+    p["version"] for p in meta["packages"] if p["name"] == "super-pglite-rs"
 )
 
 
@@ -115,8 +115,8 @@ bom = {
         "tools": [{"name": "native/generate-sbom.sh"}],
         "component": {
             "type": "library",
-            "bom-ref": f"pkg:cargo/super-pglite@{workspace_version}",
-            "name": "super-pglite",
+            "bom-ref": f"pkg:cargo/super-pglite-rs@{workspace_version}",
+            "name": "super-pglite-rs",
             "version": workspace_version,
             "licenses": [{"license": {"name": "MIT"}}],
         },

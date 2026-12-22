@@ -56,7 +56,7 @@ fn main() {
     }
 
     let runtime_tar = env::var("DEP_PGLITE_RUNTIME_TAR")
-        .expect("super-pglite-sys did not export DEP_PGLITE_RUNTIME_TAR");
+        .expect("super-pglite-rs-sys did not export DEP_PGLITE_RUNTIME_TAR");
     let src = Path::new(&runtime_tar);
     assert!(
         src.is_file(),

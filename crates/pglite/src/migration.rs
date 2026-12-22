@@ -187,7 +187,7 @@ impl Postmaster {
 /// runtime, restores into it, and shuts both postmasters down.
 ///
 /// The old runtime must be a PostgreSQL 17 runtime directory (the previous
-/// `super-pglite` payload) and is supplied by the caller. Returns
+/// `super-pglite-rs` payload) and is supplied by the caller. Returns
 /// `migrated: false` when the source is already at the target version.
 pub fn migrate_pg17_to_18(options: MigrationOptions) -> Result<MigrationReport, Error> {
     #[cfg(windows)]

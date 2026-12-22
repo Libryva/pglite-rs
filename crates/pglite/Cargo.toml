@@ -1,5 +1,5 @@
 [package]
-name = "super-pglite"
+name = "super-pglite-rs"
 description = "In-process PostgreSQL for Rust, embedded like SQLite, async on any runtime"
 build = "build.rs"
 version.workspace = true
@@ -17,7 +17,7 @@ name = "pglite"
 [build-dependencies]
 
 [dependencies]
-super-pglite-sys = { path = "../pglite-sys", version = "=0.3.0" }
+super-pglite-rs-sys = { path = "../pglite-sys", version = "=0.3.0" }
 futures = { version = "0.3", features = ["executor"] }
 postgres-protocol = "0.6"
 postgres-types = "0.2"
@@ -60,11 +60,11 @@ gateway-tests = [
     "dep:sqlx",
     "dep:tokio",
 ]
-pgcrypto = ["super-pglite-sys/pgcrypto"]
-pgvector = ["super-pglite-sys/pgvector"]
-pg_trgm = ["super-pglite-sys/pg_trgm"]
-unaccent = ["super-pglite-sys/unaccent"]
-icu = ["super-pglite-sys/icu"]
+pgcrypto = ["super-pglite-rs-sys/pgcrypto"]
+pgvector = ["super-pglite-rs-sys/pgvector"]
+pg_trgm = ["super-pglite-rs-sys/pg_trgm"]
+unaccent = ["super-pglite-rs-sys/unaccent"]
+icu = ["super-pglite-rs-sys/icu"]
 replica = ["dep:rustls", "dep:webpki-roots"]
 full = [
     "multiple-process",

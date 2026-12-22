@@ -1,4 +1,4 @@
-# Implementation Tracker — super-pglite v0.3.0
+# Implementation Tracker — super-pglite-rs v0.3.0
 
 Branch: `feat/v0.3.0-production-readiness` (branched from `release` @ `dd093bc`)
 Target Version: `0.3.0`

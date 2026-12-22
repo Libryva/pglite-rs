@@ -1,7 +1,7 @@
 # PostgreSQL 18 Native Engine Upgrade Research & Migration Record
 
 Date: 2026-12-15
-Target Release: `super-pglite` `0.3.0`
+Target Release: `super-pglite-rs` `0.3.0`
 Branch: `feat/v0.3.0-production-readiness`
 
 ## 1. Native Source Lineage & Pinned Commits
@@ -43,7 +43,7 @@ All patches apply cleanly in order to clean `ab4b4ca19bf9a6f234f4200fd8593dcca4b
 4. **Static `plpgsql` Registration**: Compiled into `libpglite.a` via `native/pglite_static_ext.c` + `native/build-libpglite.sh` with renamed entry points (`pgl_plpgsql_Pg_magic_func`, `pgl_plpgsql_PG_init`, `-DBUILDING_DLL` on Win) to prevent symbol collisions when Phase 6 adds static `pgvector`/`pgcrypto`. On macOS ARM64, downstream consumers link and execute `DO $$ ... $$` with zero `-Wl,-export_dynamic` flags.
 5. **Windows MinGW `ar -M` Fix**: `C:\msys64\mingw64\bin\ar.exe` is a native Win32 binary and does not translate MSYS POSIX `/c/...` paths piped via `stdin`. Updated `native/build-libpglite.sh` to emit relative `../static_plpgsql/*.o` paths (consistent with `../pglitec.o`) and convert external archive paths via `cygpath -m` when present.
 6. **Cluster Major-Version Guard**: `Engine::validate_data_dir_version` checks `PG_VERSION` against `"18"` before booting native PostgreSQL or `initdb`, returning typed `Error::UnsupportedDatabaseVersion { found, expected, path }` without modifying incompatible PG 17 clusters.
-7. **Deterministic Engine Identity**: `super-pglite-sys` and `super-pglite` expose `EngineIdentity` / `engine_identity()` tracking `crate_version`, `pg_version`, `pg_major`, `pg_source_commit`, `engine_tag`, `native_patch_digest`, `target`, `features`, and `artifact_fingerprint`.
+7. **Deterministic Engine Identity**: `super-pglite-rs-sys` and `super-pglite-rs` expose `EngineIdentity` / `engine_identity()` tracking `crate_version`, `pg_version`, `pg_major`, `pg_source_commit`, `engine_tag`, `native_patch_digest`, `target`, `features`, and `artifact_fingerprint`.
 
 ## 4. Verification Snapshot (Phase 2)
 
@@ -51,9 +51,9 @@ All patches apply cleanly in order to clean `ab4b4ca19bf9a6f234f4200fd8593dcca4b
   - `./native/build-libpglite.sh`, `./native/relocate-runtime.sh native/out`, `./native/build-extensions.sh pgcrypto pgvector` -> PASS.
   - `cargo fmt --all --check` -> PASS.
   - `cargo clippy --workspace --all-targets -- -D warnings` -> PASS.
-  - `cargo test -p super-pglite --test pg18_engine --test crud --test transactions --test persistence` -> PASS (`persistence::reopen_child` remains `#[ignore]`).
-  - `cargo test -p super-pglite --features multiple-process --test multiprocess` -> **9/9 PASS** on PostgreSQL 18.7.
-  - `cargo test -p super-pglite --features pgcrypto,pgvector --test extensions` -> PASS.
+  - `cargo test -p super-pglite-rs --test pg18_engine --test crud --test transactions --test persistence` -> PASS (`persistence::reopen_child` remains `#[ignore]`).
+  - `cargo test -p super-pglite-rs --features multiple-process --test multiprocess` -> **9/9 PASS** on PostgreSQL 18.7.
+  - `cargo test -p super-pglite-rs --features pgcrypto,pgvector --test extensions` -> PASS.
   - Clean-room downstream offline consumer (without `-Wl,-export_dynamic`) -> PASS (`PostgreSQL 18.7`, static `plpgsql`).
 - **Remaining Tier 1 Targets**:
   - `x86_64-pc-windows-gnu` compiled PG 18.7 backend, `src/bin/*`, and `static_plpgsql/*.o` cleanly under MSYS2 `MINGW64` before hitting the `ar -M` MSYS path issue now fixed in `native/build-libpglite.sh`. Re-verification on `windows-2022` CI and local Windows 11 GNU host (once reachable) plus `x86_64-unknown-linux-gnu` (`ubuntu-22.04` + Ubuntu 24.04 x64), `aarch64-unknown-linux-gnu` (`ubuntu-24.04-arm`), and `x86_64-apple-darwin` (`macos-15-intel`) executes next in Step 3.

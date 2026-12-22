@@ -51,21 +51,21 @@ jobs:
         run: cargo test --workspace
 
       - name: Tests with multiple-process feature
-        run: cargo test -p super-pglite --features multiple-process --test multiprocess
+        run: cargo test -p super-pglite-rs --features multiple-process --test multiprocess
 
       - name: Tests with socket feature
-        run: cargo test -p super-pglite --features socket --test socket_gateway
+        run: cargo test -p super-pglite-rs --features socket --test socket_gateway
 
       - name: ORM examples
         run: |
-          cargo run -p super-pglite-examples --features orm --bin basic
-          cargo run -p super-pglite-examples --features orm,multiple-process --bin multi_process
+          cargo run -p pglite-examples --features orm --bin basic
+          cargo run -p pglite-examples --features orm,multiple-process --bin multi_process
 
       - name: Build extensions
         run: ./native/build-extensions.sh pgcrypto pgvector
 
       - name: Tests with extension features
-        run: cargo test -p super-pglite --features pgcrypto,pgvector --test extensions
+        run: cargo test -p super-pglite-rs --features pgcrypto,pgvector --test extensions
 
   replica:
     runs-on: ubuntu-22.04
@@ -120,4 +120,4 @@ jobs:
         env:
           PGLITE_REPLICA_UPSTREAM_HOST: 127.0.0.1
           PGLITE_REPLICA_UPSTREAM_PASSWORD: postgres
-        run: cargo test -p super-pglite --features replica
+        run: cargo test -p super-pglite-rs --features replica
