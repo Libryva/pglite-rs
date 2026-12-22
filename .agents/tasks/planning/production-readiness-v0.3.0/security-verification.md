@@ -1,4 +1,4 @@
-# Security Verification — super-pglite-rs v0.3.0
+# Security Verification — super-pglite v0.3.0
 
 ## Tracked Security Controls
 

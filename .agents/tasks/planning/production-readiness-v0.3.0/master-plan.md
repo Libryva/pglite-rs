@@ -1,8 +1,8 @@
-# Master Implementation Plan — super-pglite-rs v0.3.0
+# Master Implementation Plan — super-pglite v0.3.0
 
 ## Objective
 
-Transform `Libryva/pglite-rs` (`super-pglite-rs*`, currently `0.2.8` on PG `17.5`) into a production-grade, lightweight, cross-platform embedded PostgreSQL 18 library (`0.3.0`) across all five Tier 1 targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`).
+Transform `Libryva/super-pglite` (`super-pglite*`, currently `0.2.8` on PG `17.5`) into a production-grade, lightweight, cross-platform embedded PostgreSQL 18 library (`0.3.0`) across all five Tier 1 targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`).
 
 ## Phase Sequence & Scope
 

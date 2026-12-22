@@ -1,12 +1,12 @@
 [package]
-name = "pglite-examples"
+name = "super-pglite-examples"
 publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-super-pglite-rs = { path = "../crates/pglite" }
+super-pglite = { path = "../crates/pglite" }
 futures = { version = "0.3", features = ["executor"] }
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"], optional = true }
 tokio = { version = "1", features = ["rt", "macros"], optional = true }
@@ -14,9 +14,9 @@ postgres = { version = "0.19", optional = true }
 
 [features]
 default = ["multiple-process", "orm", "replica"]
-multiple-process = ["super-pglite-rs/multiple-process"]
-orm = ["super-pglite-rs/socket", "dep:sqlx", "dep:tokio"]
-replica = ["super-pglite-rs/replica", "dep:postgres"]
+multiple-process = ["super-pglite/multiple-process"]
+orm = ["super-pglite/socket", "dep:sqlx", "dep:tokio"]
+replica = ["super-pglite/replica", "dep:postgres"]
 
 [[bin]]
 name = "basic"

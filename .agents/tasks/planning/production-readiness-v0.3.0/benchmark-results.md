@@ -1,4 +1,4 @@
-# Benchmark Results — super-pglite-rs v0.3.0
+# Benchmark Results — super-pglite v0.3.0
 
 ## Hardware & Environment — Reference Baselines
 

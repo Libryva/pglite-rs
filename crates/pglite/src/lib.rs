@@ -7,7 +7,7 @@
 //! in-process backend with background and parallel workers disabled, its memory
 //! footprint is a small fraction of a standalone PostgreSQL server.
 //!
-//! The package is named `super-pglite-rs`; the library imports as `pglite`:
+//! The package is named `super-pglite`; the library imports as `pglite`:
 //!
 //! ```no_run
 //! use pglite::PGlite;

@@ -284,7 +284,7 @@ pub fn physical_backup(
             format_version: FORMAT_VERSION,
             pg_version,
             engine: format!(
-                "super-pglite-rs {}-{:x}",
+                "super-pglite {}-{:x}",
                 env!("CARGO_PKG_VERSION"),
                 crate::engine::Engine::runtime_fingerprint()
             ),

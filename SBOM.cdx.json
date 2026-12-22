@@ -1696,7 +1696,7 @@
       "version": "2.3.2"
     },
     {
-      "bom-ref": "pkg:cargo/pglite-examples@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-examples@0.3.0",
       "licenses": [
         {
           "license": {
@@ -1704,8 +1704,8 @@
           }
         }
       ],
-      "name": "pglite-examples",
-      "purl": "pkg:cargo/pglite-examples@0.3.0",
+      "name": "super-pglite-examples",
+      "purl": "pkg:cargo/super-pglite-examples@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
@@ -2536,7 +2536,7 @@
       "version": "2.6.1"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2544,13 +2544,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs",
-      "purl": "pkg:cargo/super-pglite-rs@0.3.0",
+      "name": "super-pglite",
+      "purl": "pkg:cargo/super-pglite@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-lib-aarch64-apple-darwin@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-lib-aarch64-apple-darwin@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2558,13 +2558,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs-lib-aarch64-apple-darwin",
-      "purl": "pkg:cargo/super-pglite-rs-lib-aarch64-apple-darwin@0.3.0",
+      "name": "super-pglite-lib-aarch64-apple-darwin",
+      "purl": "pkg:cargo/super-pglite-lib-aarch64-apple-darwin@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-lib-aarch64-unknown-linux-gnu@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-lib-aarch64-unknown-linux-gnu@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2572,13 +2572,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs-lib-aarch64-unknown-linux-gnu",
-      "purl": "pkg:cargo/super-pglite-rs-lib-aarch64-unknown-linux-gnu@0.3.0",
+      "name": "super-pglite-lib-aarch64-unknown-linux-gnu",
+      "purl": "pkg:cargo/super-pglite-lib-aarch64-unknown-linux-gnu@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-lib-x86_64-apple-darwin@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-lib-x86_64-apple-darwin@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2586,13 +2586,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs-lib-x86_64-apple-darwin",
-      "purl": "pkg:cargo/super-pglite-rs-lib-x86_64-apple-darwin@0.3.0",
+      "name": "super-pglite-lib-x86_64-apple-darwin",
+      "purl": "pkg:cargo/super-pglite-lib-x86_64-apple-darwin@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-lib-x86_64-pc-windows-gnu@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-lib-x86_64-pc-windows-gnu@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2600,13 +2600,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs-lib-x86_64-pc-windows-gnu",
-      "purl": "pkg:cargo/super-pglite-rs-lib-x86_64-pc-windows-gnu@0.3.0",
+      "name": "super-pglite-lib-x86_64-pc-windows-gnu",
+      "purl": "pkg:cargo/super-pglite-lib-x86_64-pc-windows-gnu@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-lib-x86_64-unknown-linux-gnu@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-lib-x86_64-unknown-linux-gnu@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2614,13 +2614,13 @@
           }
         }
       ],
-      "name": "super-pglite-rs-lib-x86_64-unknown-linux-gnu",
-      "purl": "pkg:cargo/super-pglite-rs-lib-x86_64-unknown-linux-gnu@0.3.0",
+      "name": "super-pglite-lib-x86_64-unknown-linux-gnu",
+      "purl": "pkg:cargo/super-pglite-lib-x86_64-unknown-linux-gnu@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
     {
-      "bom-ref": "pkg:cargo/super-pglite-rs-sys@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite-sys@0.3.0",
       "licenses": [
         {
           "license": {
@@ -2628,8 +2628,8 @@
           }
         }
       ],
-      "name": "super-pglite-rs-sys",
-      "purl": "pkg:cargo/super-pglite-rs-sys@0.3.0",
+      "name": "super-pglite-sys",
+      "purl": "pkg:cargo/super-pglite-sys@0.3.0",
       "type": "library",
       "version": "0.3.0"
     },
@@ -4032,7 +4032,7 @@
   ],
   "metadata": {
     "component": {
-      "bom-ref": "pkg:cargo/super-pglite-rs@0.3.0",
+      "bom-ref": "pkg:cargo/super-pglite@0.3.0",
       "licenses": [
         {
           "license": {
@@ -4040,7 +4040,7 @@
           }
         }
       ],
-      "name": "super-pglite-rs",
+      "name": "super-pglite",
       "type": "library",
       "version": "0.3.0"
     },

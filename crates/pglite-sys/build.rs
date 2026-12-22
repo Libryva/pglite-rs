@@ -13,7 +13,7 @@ const PG_VERSION: &str = "18.7";
 const PG_MAJOR: &str = "18";
 const PG_SOURCE_COMMIT: &str = "ab4b4ca19bf9a6f234f4200fd8593dcca4b964c5";
 const ENGINE_TAG: &str = "engine-18.7-ab4b4ca19b-p1";
-const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/download";
+const RELEASE_BASE: &str = "https://github.com/Libryva/super-pglite/releases/download";
 
 const EXTENSIONS: &[(&str, &str)] = &[
     ("pgcrypto", "CARGO_FEATURE_PGCRYPTO"),
@@ -212,7 +212,7 @@ fn cache_dir() -> PathBuf {
         .or_else(|| env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(env::temp_dir)
-        .join(".cache/super-pglite-rs")
+        .join(".cache/super-pglite")
         .join(ENGINE_TAG)
         .join(env::var("TARGET").unwrap())
         .join(variant_subdir())
@@ -283,7 +283,7 @@ fn download_or_load_cached() -> PathBuf {
 
     if !download_allowed() {
         panic!(
-            "no prebuilt super-pglite-rs native engine found for target `{target}` \
+            "no prebuilt super-pglite native engine found for target `{target}` \
              (checked PGLITE_LIB_DIR, packaged artifact crate, local native/out, and verified cache `{}`). \
              Build locally with ./native/build-libpglite.sh, set PGLITE_LIB_DIR, or set PGLITE_ALLOW_DOWNLOAD=1.",
             cache.display()

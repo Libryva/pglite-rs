@@ -119,9 +119,9 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           cargo test --workspace
-          cargo test -p super-pglite-rs --features multiple-process --test multiprocess
-          cargo test -p super-pglite-rs --features socket --test socket_gateway
-          cargo test -p super-pglite-rs --features pgcrypto,pgvector --test extensions
+          cargo test -p super-pglite --features multiple-process --test multiprocess
+          cargo test -p super-pglite --features socket --test socket_gateway
+          cargo test -p super-pglite --features pgcrypto,pgvector --test extensions
 
       - name: Tests (Windows)
         if: runner.os == 'Windows'
@@ -129,7 +129,7 @@ jobs:
         timeout-minutes: 20
         run: |
           rustup target add x86_64-pc-windows-gnu
-          cargo test -p super-pglite-rs -p super-pglite-rs-sys --target x86_64-pc-windows-gnu
+          cargo test -p super-pglite -p super-pglite-sys --target x86_64-pc-windows-gnu
 
       - name: Stage + verify lib-crate payload (Unix)
         if: runner.os != 'Windows'
@@ -144,7 +144,7 @@ jobs:
           libdir="$RUNNER_TEMP/pglite-zst"
           mkdir -p "$libdir"
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
-          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite-rs --test pg18_engine --test crud
+          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite --test pg18_engine --test crud
 
       - name: Stage + verify lib-crate payload (Windows)
         if: runner.os == 'Windows'
@@ -161,7 +161,7 @@ jobs:
           libdir="$(cygpath -m "$RUNNER_TEMP")/pglite-zst"
           mkdir -p "$libdir"
           cp stage/libpglite.a.zst stage/pglite-runtime.tar.zst "$libdir/"
-          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite-rs --target x86_64-pc-windows-gnu --test pg18_engine --test cross_platform_paths --test crud
+          PGLITE_LIB_DIR="$libdir" cargo test -p super-pglite --target x86_64-pc-windows-gnu --test pg18_engine --test cross_platform_paths --test crud
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -214,7 +214,7 @@ jobs:
             return 1
           }
           for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
-            publish "super-pglite-rs-lib-$target" --allow-dirty --no-verify
+            publish "super-pglite-lib-$target" --allow-dirty --no-verify
           done
-          publish super-pglite-rs-sys --no-verify
-          publish super-pglite-rs --no-verify
+          publish super-pglite-sys --no-verify
+          publish super-pglite --no-verify

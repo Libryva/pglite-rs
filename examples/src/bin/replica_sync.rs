@@ -227,5 +227,5 @@ fn main() {
 
 #[cfg(not(feature = "replica"))]
 fn main() {
-    eprintln!("rebuild with: cargo run -p pglite-examples --features replica --bin replica_sync");
+    eprintln!("rebuild with: cargo run -p super-pglite-examples --features replica --bin replica_sync");
 }

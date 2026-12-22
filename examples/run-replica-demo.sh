@@ -25,4 +25,4 @@ done
 docker exec "$NAME" pg_isready -U postgres >/dev/null
 
 PGLITE_REPLICA_UPSTREAM_PORT="$PORT" \
-  cargo run -p pglite-examples --features replica --bin replica_sync
+  cargo run -p super-pglite-examples --features replica --bin replica_sync

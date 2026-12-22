@@ -3,7 +3,7 @@
 Status: research complete on macOS (2026-12-16); runtime POC on Windows is
 **UNVERIFIED** (the Windows machine was SSH-unreachable during this work).
 
-Scope: can `super-pglite-rs` support `x86_64-pc-windows-msvc` (and what would
+Scope: can `super-pglite` support `x86_64-pc-windows-msvc` (and what would
 it take), versus the supported Tier 1 `x86_64-pc-windows-gnu` target?
 
 ## Evidence gathered on this Mac
@@ -17,7 +17,7 @@ build script (`include!("src/target_support.rs")`) and the library's unit
 tests:
 
 ```
-cargo test -p super-pglite-rs-sys --lib target_support
+cargo test -p super-pglite-sys --lib target_support
 test target_support::tests::msvc_is_rejected_with_the_gnu_instruction ... ok
 test target_support::tests::gnullvm_is_tier2_and_musl_is_rejected ... ok
 test target_support::tests::tier1_targets_are_supported ... ok
@@ -26,7 +26,7 @@ test target_support::tests::armv7_windows_is_rejected ... ok
 test result: ok. 5 passed; 0 failed
 ```
 
-MSVC message: "super-pglite-rs does not support Windows MSVC target
+MSVC message: "super-pglite does not support Windows MSVC target
 `x86_64-pc-windows-msvc`. Use the supported Tier 1 GNU toolchain target
 `x86_64-pc-windows-gnu` (`rustup target add x86_64-pc-windows-gnu`)."
 gnullvm is Tier 2 (needs `PGLITE_ALLOW_UNSUPPORTED_TARGET=1` +
@@ -35,7 +35,7 @@ gnullvm is Tier 2 (needs `PGLITE_ALLOW_UNSUPPORTED_TARGET=1` +
 ### 2. Cross-target probe on macOS (executed, then targets removed)
 
 With `rust-std` for `x86_64-pc-windows-msvc` installed, `cargo check -p
-super-pglite-rs-sys --target x86_64-pc-windows-msvc` never reaches our build
+super-pglite-sys --target x86_64-pc-windows-msvc` never reaches our build
 script: the dependency chain fails first in `libz-sys` with
 `src/zlib/zconf.h:456:14: fatal error: 'sys/types.h' file not found` (no
 Windows SDK / MSVC headers on macOS). The gnullvm probe similarly fails in
@@ -63,7 +63,7 @@ What MSVC support would actually require:
    against MinGW headers and `_WIN32` GNU conventions. Upstream PostgreSQL
    itself supports MSVC, but these pglite-specific shims would each need an
    MSVC branch and real testing.
-3. **Rust side.** `super-pglite-rs-sys` would need an MSVC-specific link set
+3. **Rust side.** `super-pglite-sys` would need an MSVC-specific link set
    (no `-lws2_32`-style MinGW flags; `#[link]` attributes instead) and an
    MSVC-built zlib (or the static `libz-sys` build, which works under MSVC).
 4. **Verification.** Every claim above needs the Windows machine with Visual

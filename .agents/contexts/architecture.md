@@ -1,8 +1,8 @@
-# super-pglite-rs — Architecture Context
+# super-pglite — Architecture Context
 
 ## Overview
 
-`super-pglite-rs` (Rust library import `pglite`) embeds PostgreSQL in-process and optionally as a supervised local postmaster across Tier 1 desktop and server targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`).
+`super-pglite` (Rust library import `pglite`) embeds PostgreSQL in-process and optionally as a supervised local postmaster across Tier 1 desktop and server targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`).
 
 ## Layering
 
@@ -13,7 +13,7 @@
 
 2. **FFI & Native Linking (`crates/pglite-sys`)**:
    - Exposes `libpglite` entry points and callback registration (`pgl_set_rw_cbs`, `pgl_native_call`, `pgl_native_pump`, `pgl_backend_main`, `ProcessStartupPacket`).
-   - Resolves prebuilt compressed/uncompressed artifacts via explicit `PGLITE_LIB_DIR`, target-specific Cargo artifact dependencies (`super-pglite-rs-lib-<target>`), local `native/out`, or integrity-verified GitHub Release fallback.
+   - Resolves prebuilt compressed/uncompressed artifacts via explicit `PGLITE_LIB_DIR`, target-specific Cargo artifact dependencies (`super-pglite-lib-<target>`), local `native/out`, or integrity-verified GitHub Release fallback.
    - Links static `zlib` (`libz-sys`) and required platform libraries (`ws2_32`, `secur32`, `advapi32` on Windows GNU).
 
 3. **Native Engine (`postgres-pglite` + `native/`)**:
