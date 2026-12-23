@@ -15,6 +15,7 @@ fi
 # Cross-compile override: hosted CI builds the arm64 mac payload on an intel
 # runner when the arm runner pools are unavailable.
 if [ "$(uname)" = "Darwin" ] && [ -n "${PGLITE_CROSS_ARCH:-}" ]; then
+  mkdir -p "$OUT"
   printf '#!/bin/bash\nexec clang -arch %s "$@"\n' "$PGLITE_CROSS_ARCH" > "$OUT/host-clang"
   chmod +x "$OUT/host-clang"
   CC="$OUT/host-clang"
