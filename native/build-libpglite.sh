@@ -12,6 +12,15 @@ if [ -z "${CC:-}" ]; then
   fi
 fi
 
+# Cross-compile override: hosted CI builds the arm64 mac payload on an intel
+# runner when the arm runner pools are unavailable.
+if [ "$(uname)" = "Darwin" ] && [ -n "${PGLITE_CROSS_ARCH:-}" ]; then
+  printf '#!/bin/bash\nexec clang -arch %s "$@"\n' "$PGLITE_CROSS_ARCH" > "$OUT/host-clang"
+  chmod +x "$OUT/host-clang"
+  CC="$OUT/host-clang"
+  PG_CONFIGURE_EXTRA="${PG_CONFIGURE_EXTRA:-} --host=aarch64-apple-darwin"
+fi
+
 ICU_CONFIGURE="--without-icu"
 ICU_ARCHIVES=""
 if [ "${WITH_ICU:-}" = "1" ]; then
@@ -75,6 +84,15 @@ if [ "$(uname)" = "Linux" ]; then
     cp "$OUT/zstd-src/lib/libzstd.a" "$OUT/zstd/lib/libzstd.a" 2>/dev/null || true
   fi
   [ -f "$OUT/zstd/lib/libzstd.a" ] && ZSTD_STATIC="$OUT/zstd/lib/libzstd.a"
+fi
+
+# Cross-compile: build a matching-arch OpenSSL on a different-arch mac host.
+if [ "$(uname)" = "Darwin" ] && [ -n "${PGLITE_CROSS_ARCH:-}" ] && [ ! -f "$OUT/openssl/lib/libcrypto.a" ]; then
+  mkdir -p "$OUT/openssl-src" "$OUT/openssl"
+  curl -sSfL -o "$OUT/openssl.tar.gz" "https://github.com/openssl/openssl/releases/download/openssl-3.5.4/openssl-3.5.4.tar.gz" || { echo "FATAL: OpenSSL download failed" >&2; exit 1; }
+  rm -rf "$OUT/openssl-src" && mkdir -p "$OUT/openssl-src"
+  tar -C "$OUT/openssl-src" --strip-components=1 -xzf "$OUT/openssl.tar.gz" || { echo "FATAL: OpenSSL tar extract failed" >&2; exit 1; }
+  (cd "$OUT/openssl-src" && CC="clang -arch $PGLITE_CROSS_ARCH" ./Configure "darwin64-$PGLITE_CROSS_ARCH" no-shared no-tests no-docs --prefix="$OUT/openssl" > "$OUT/openssl-configure.log" 2>&1 && make -j8 > "$OUT/openssl-make.log" 2>&1 && make install_sw >> "$OUT/openssl-make.log" 2>&1) || { echo "FATAL: cross OpenSSL build failed" >&2; tail -15 "$OUT/openssl-configure.log" "$OUT/openssl-make.log" 2>/dev/null >&2; exit 1; }
 fi
 
 mkdir -p "$BUILD" "$PREFIX"
@@ -164,11 +182,52 @@ done
 STATIC_EXT_OBJS=""
 STATIC_EXT_ARCHIVE_OBJS=""
 OPENSSL_STATIC=""
+
+# Cross-compile: provide a host-executable pg_config stub (the installed one
+# targets the payload arch and cannot run on this host); PGXS make reads its
+# values from the generated Makefile.global text instead.
+if [ "$(uname)" = "Darwin" ] && [ -n "${PGLITE_CROSS_ARCH:-}" ]; then
+  STUB="$OUT/host_pg_config"
+  MG="$BUILD/src/Makefile.global"
+  {
+    echo '#!/bin/bash'
+    echo "P=\"$PREFIX\""
+    echo "MG=\"$MG\""
+    echo 'gv() { grep -E "^$1 =\\?" "$MG" 2>/dev/null | head -1 | sed "s/^$1 = //"; }'
+    echo 'case "${1:-}" in'
+    echo '  --version) echo "PostgreSQL 18.7" ;;'
+    echo '  --configure) echo "cross" ;;'
+    echo '  --cc) gv CC ;;'
+    echo '  --cppflags) gv CPPFLAGS ;;'
+    echo '  --cflags) gv CFLAGS ;;'
+    echo '  --ldflags) gv LDFLAGS ;;'
+    echo '  --ldflags_sl) gv LDFLAGS_SL ;;'
+    echo '  --libs) gv LIBS ;;'
+    echo '  --bindir) echo "$P/bin" ;;'
+    echo '  --sharedir) echo "$P/share" ;;'
+    echo '  --sysconfdir) echo "$P/etc" ;;'
+    echo '  --pkglibdir) echo "$P/lib" ;;'
+    echo '  --includedir) echo "$P/include" ;;'
+    echo '  --includedir-server) echo "$P/include/server" ;;'
+    echo '  --datadir) echo "$P/share" ;;'
+    echo '  --localedir) echo "$P/share/locale" ;;'
+    echo '  --mandir) echo "$P/share/man" ;;'
+    echo '  --docdir) echo "$P/share/doc" ;;'
+    echo '  --pgxs) echo "$P/lib/pgxs/src/Makefile.global" ;;'
+    echo '  *) ;;'
+    echo 'esac'
+  } > "$STUB"
+  chmod +x "$STUB"
+  export PG_CONFIG_OVERRIDE="$STUB"
+fi
 if [ "${PGLITE_SKIP_STATIC_EXT:-}" != "1" ]; then
   if [ -n "${PGLITE_OPENSSL_ROOT:-}" ] && [ -f "$PGLITE_OPENSSL_ROOT/lib/libcrypto.a" ]; then
     OPENSSL_STATIC="$PGLITE_OPENSSL_ROOT/lib/libcrypto.a"
   elif [ -f /mingw64/lib/libcrypto.a ]; then
     OPENSSL_STATIC=/mingw64/lib/libcrypto.a
+  elif [ "$(uname)" = "Darwin" ] && [ -n "${PGLITE_CROSS_ARCH:-}" ]; then
+    OPENSSL_STATIC="$OUT/openssl/lib/libcrypto.a"
+    OPENSSL_PREFIX="$OUT/openssl"
   elif [ "$(uname)" = "Darwin" ] && command -v brew >/dev/null 2>&1; then
     OPENSSL_PREFIX="$(brew --prefix openssl@3 2>/dev/null || brew --prefix openssl)"
     [ -f "$OPENSSL_PREFIX/lib/libcrypto.a" ] && OPENSSL_STATIC="$OPENSSL_PREFIX/lib/libcrypto.a"

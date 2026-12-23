@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/postgres-pglite"
 OUT="$ROOT/native/out"
 PREFIX="$OUT/install"
-PG_CONFIG="$PREFIX/bin/pg_config"
+PG_CONFIG="${PG_CONFIG_OVERRIDE:-$PREFIX/bin/pg_config}"
 TARGET="${TARGET:-$(rustc -vV 2>/dev/null | sed -n 's/host: //p')}"
 
 STATIC_EXT=0
