@@ -12,9 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-26 jobs queue until cancelled without ever acquiring a
-          # runner; macos-15 (arm64) is the standard hosted pool.
-          - os: macos-15
+          # CI runs on Linux only (owner direction, 2026-12-28): the hosted
+          # macOS arm64 pool repeatedly cancelled this repo's jobs without a
+          # runner, and the macOS slice is verified on the owner's machine.
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
