@@ -47,7 +47,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
 
-      - name: Reset submodule for clean ICU patch apply
+      - name: Reset submodule before ICU variant build
         run: git -C postgres-pglite reset --hard
 
       - name: Build ICU variant

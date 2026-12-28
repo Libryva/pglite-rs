@@ -98,7 +98,8 @@ fi
 
 mkdir -p "$BUILD" "$PREFIX"
 
-if git -C "$SRC" apply --check -R "$ROOT/native/patches/0018-dummy-port-socketpair-native.patch" 2>/dev/null; then
+tip_patch="$(printf '%s\n' "$ROOT"/native/patches/*.patch | tail -n 1)"
+if git -C "$SRC" diff --quiet && git -C "$SRC" diff --cached --quiet && git -C "$SRC" apply --check -R "$tip_patch" 2>/dev/null; then
   echo "vendored engine source already carries the patch series; skipping"
 else
 for p in "$ROOT"/native/patches/*.patch; do
