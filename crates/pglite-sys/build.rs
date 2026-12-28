@@ -13,7 +13,7 @@ const PG_VERSION: &str = "18.7";
 const PG_MAJOR: &str = "18";
 const PG_SOURCE_COMMIT: &str = "ab4b4ca19bf9a6f234f4200fd8593dcca4b964c5";
 const ENGINE_TAG: &str = "engine-18.7-ab4b4ca19b-p1";
-const RELEASE_BASE: &str = "https://github.com/Libryva/pglite-rs/releases/download";
+const RELEASE_BASE: &str = "https://github.com/Libryva/super-pglite/releases/download";
 
 const EXTENSIONS: &[(&str, &str)] = &[
     ("pgcrypto", "CARGO_FEATURE_PGCRYPTO"),

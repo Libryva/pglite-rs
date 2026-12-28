@@ -7,7 +7,7 @@ Linux, and Windows.
 `super-pglite-rs` embeds the `postgres-pglite` engine in a Rust process. The crate
 package is `super-pglite-rs`; the Rust library import is `pglite`.
 
-Repository and issues: https://github.com/Libryva/pglite-rs (`release` is
+Repository and issues: https://github.com/Libryva/super-pglite (`release` is
 the default, production branch). Engine defects are fixed here, for every
 platform the crate ships — macOS, Linux, and Windows are all first-class
 targets, verified per platform before a release is cut.

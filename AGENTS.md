@@ -1,7 +1,7 @@
 # super-pglite-rs — agent instructions
 
 This is the authoritative instruction file for this repository
-(`Libryva/pglite-rs`). `CLAUDE.md` only points here.
+(`Libryva/super-pglite`). `CLAUDE.md` only points here.
 
 ## Identity and branches
 
