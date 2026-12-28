@@ -98,6 +98,9 @@ fi
 
 mkdir -p "$BUILD" "$PREFIX"
 
+if git -C "$SRC" apply --check -R "$ROOT/native/patches/0018-dummy-port-socketpair-native.patch" 2>/dev/null; then
+  echo "vendored engine source already carries the patch series; skipping"
+else
 for p in "$ROOT"/native/patches/*.patch; do
   if git -C "$SRC" apply --check "$p" 2>/dev/null; then
     git -C "$SRC" apply "$p"
@@ -110,6 +113,7 @@ for p in "$ROOT"/native/patches/*.patch; do
     echo "WARNING: patch does not apply cleanly (assuming already applied): $p" >&2
   fi
 done
+fi
 
 PGLITEC_COMPAT="-include stdlib.h -include stdbool.h"
 if [ "$(uname)" = "Darwin" ]; then
