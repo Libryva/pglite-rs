@@ -22,12 +22,12 @@ value_of() {
 }
 
 sys_tag=$(value_of 'const ENGINE_TAG' crates/pglite-sys/build.rs || true)
-gitlink_early=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')
-short_commit=$(printf '%s' "$gitlink_early" | cut -c1-10)
-if [ -n "$sys_tag" ] && [ -n "$short_commit" ] && printf '%s' "$sys_tag" | grep -q "$short_commit"; then
-  echo "ok   ENGINE_TAG names the pinned engine commit ($sys_tag)"
+src_commit=$(value_of 'const PG_SOURCE_COMMIT' crates/pglite-sys/build.rs || true)
+base_short=$(printf '%s' "$src_commit" | cut -c1-10)
+if [ -n "$sys_tag" ] && [ -n "$base_short" ] && printf '%s' "$sys_tag" | grep -q "$base_short"; then
+  echo "ok   ENGINE_TAG names the pinned base commit ($sys_tag)"
 else
-  echo "FAIL ENGINE_TAG '$sys_tag' does not name gitlink '$short_commit'"
+  echo "FAIL ENGINE_TAG '$sys_tag' does not name base commit '$base_short'"
   fail=1
 fi
 
@@ -52,11 +52,18 @@ else
 fi
 
 gitlink=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')
-src_commit=$(value_of 'const PG_SOURCE_COMMIT' crates/pglite-sys/build.rs || true)
+base_known=0
+if [ -n "$src_commit" ] && git -C postgres-pglite cat-file -e "$src_commit^{commit}" 2>/dev/null; then
+  base_known=1
+fi
 if [ -n "$gitlink" ] && [ "$src_commit" = "$gitlink" ]; then
   echo "ok   PG_SOURCE_COMMIT matches the submodule gitlink"
+elif [ "$base_known" = 1 ] && git -C postgres-pglite merge-base --is-ancestor "$src_commit" "$gitlink" 2>/dev/null; then
+  echo "ok   PG_SOURCE_COMMIT is the base of the forked submodule gitlink"
+elif [ -n "$gitlink" ] && [ -n "$src_commit" ] && [ "$base_known" = 0 ]; then
+  echo "skip base commit absent from the submodule clone (shallow clone?); pin ancestry not checkable"
 else
-  echo "FAIL PG_SOURCE_COMMIT '$src_commit' vs gitlink '$gitlink'"
+  echo "FAIL PG_SOURCE_COMMIT '$src_commit' is not the gitlink or its ancestor ('$gitlink')"
   fail=1
 fi
 
@@ -67,6 +74,10 @@ else
   check "submodule HEAD matches the gitlink" test "$sub_head" = "$gitlink"
   patched=$(cat native/patches/*.patch | sed -n 's|^+++ b/||p' | sort -u)
   modified=$(git -C postgres-pglite diff --name-only | sort -u)
+  if git -C postgres-pglite merge-base --is-ancestor "$src_commit" "$sub_head" 2>/dev/null; then
+    committed=$(git -C postgres-pglite diff --name-only "$src_commit..$sub_head" | sort -u)
+    modified=$(printf '%s\n%s\n' "$modified" "$committed" | grep -v '^$' | sort -u || true)
+  fi
   unexpected=$(comm -13 <(printf '%s\n' "$patched") <(printf '%s\n' "$modified") | grep -v '^$' || true)
   if [ -z "$unexpected" ]; then
     echo "ok   submodule changes are exactly the applied native patches"

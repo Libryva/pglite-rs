@@ -12,7 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          # CI runs on Linux only (owner direction, 2026-12-28): the hosted
+          # macOS arm64 pool repeatedly cancelled this repo's jobs without a
+          # runner, and the macOS slice is verified on the owner's machine.
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:

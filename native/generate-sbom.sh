@@ -71,7 +71,7 @@ components.append(
         "postgresql",
         pg_version,
         "PostgreSQL",
-        f"pkg:generic/postgresql@{pg_version}?vcs_url=git+https://github.com/electric-sql/postgres-pglite.git@{pg_commit}",
+        f"pkg:generic/postgresql@{pg_version}?vcs_url=git+https://github.com/Libryva/postgres-pglite.git@{pg_commit}",
     )
 )
 def resolve_openssl():

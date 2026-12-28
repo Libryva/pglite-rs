@@ -98,6 +98,10 @@ fi
 
 mkdir -p "$BUILD" "$PREFIX"
 
+tip_patch="$(printf '%s\n' "$ROOT"/native/patches/*.patch | tail -n 1)"
+if git -C "$SRC" diff --quiet && git -C "$SRC" diff --cached --quiet && git -C "$SRC" apply --check -R "$tip_patch" 2>/dev/null; then
+  echo "vendored engine source already carries the patch series; skipping"
+else
 for p in "$ROOT"/native/patches/*.patch; do
   if git -C "$SRC" apply --check "$p" 2>/dev/null; then
     git -C "$SRC" apply "$p"
@@ -110,6 +114,16 @@ for p in "$ROOT"/native/patches/*.patch; do
     echo "WARNING: patch does not apply cleanly (assuming already applied): $p" >&2
   fi
 done
+fi
+
+# A build tree restored from an engine cache saved under a different
+# checkout path (repository renames move the CI workspace) carries a
+# dangling generated symlink; make fails on it before configure is
+# consulted, so discard the tree and reconfigure.
+if [ -h "$BUILD/src/Makefile.port" ] && [ ! -e "$BUILD/src/Makefile.port" ]; then
+  echo "engine build tree is from another checkout path; discarding and reconfiguring"
+  rm -rf "$BUILD"
+fi
 
 PGLITEC_COMPAT="-include stdlib.h -include stdbool.h"
 if [ "$(uname)" = "Darwin" ]; then
