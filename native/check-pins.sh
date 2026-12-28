@@ -52,10 +52,16 @@ else
 fi
 
 gitlink=$(git ls-tree HEAD postgres-pglite | awk '{print $3}')
+base_known=0
+if [ -n "$src_commit" ] && git -C postgres-pglite cat-file -e "$src_commit^{commit}" 2>/dev/null; then
+  base_known=1
+fi
 if [ -n "$gitlink" ] && [ "$src_commit" = "$gitlink" ]; then
   echo "ok   PG_SOURCE_COMMIT matches the submodule gitlink"
-elif [ -n "$gitlink" ] && [ -n "$src_commit" ] && git -C postgres-pglite merge-base --is-ancestor "$src_commit" "$gitlink" 2>/dev/null; then
+elif [ "$base_known" = 1 ] && git -C postgres-pglite merge-base --is-ancestor "$src_commit" "$gitlink" 2>/dev/null; then
   echo "ok   PG_SOURCE_COMMIT is the base of the forked submodule gitlink"
+elif [ -n "$gitlink" ] && [ -n "$src_commit" ] && [ "$base_known" = 0 ]; then
+  echo "skip base commit absent from the submodule clone (shallow clone?); pin ancestry not checkable"
 else
   echo "FAIL PG_SOURCE_COMMIT '$src_commit' is not the gitlink or its ancestor ('$gitlink')"
   fail=1

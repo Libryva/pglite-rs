@@ -116,6 +116,15 @@ for p in "$ROOT"/native/patches/*.patch; do
 done
 fi
 
+# A build tree restored from an engine cache saved under a different
+# checkout path (repository renames move the CI workspace) carries a
+# dangling generated symlink; make fails on it before configure is
+# consulted, so discard the tree and reconfigure.
+if [ -h "$BUILD/src/Makefile.port" ] && [ ! -e "$BUILD/src/Makefile.port" ]; then
+  echo "engine build tree is from another checkout path; discarding and reconfiguring"
+  rm -rf "$BUILD"
+fi
+
 PGLITEC_COMPAT="-include stdlib.h -include stdbool.h"
 if [ "$(uname)" = "Darwin" ]; then
   PGLITEC_COMPAT="$PGLITEC_COMPAT -D__key=_key"
