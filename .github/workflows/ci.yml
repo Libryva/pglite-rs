@@ -12,7 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          # macos-26 jobs queue until cancelled without ever acquiring a
+          # runner; macos-15 (arm64) is the standard hosted pool.
+          - os: macos-15
           - os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
     steps:
